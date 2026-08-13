@@ -1,0 +1,6 @@
+{
+  "name": "DairyMate — Smart Dairy Management",
+  "description": "Smart dairy management app to track cow & buffalo milk, weekly bills, breeding records, calving dates, and farm statistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

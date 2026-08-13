@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Milk Jug / Bottle Silhouette centered -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46,30 h16 v6 h-16 z M44,36 h20 v4 c0,2 -2,4 -4,4 h-12 c-2,0 -4,-2 -4,-4 z M40,46 h28 c4,0 8,4 8,8 v20 c0,6 -5,10 -11,10 h-22 c-6,0 -11,-4 -11,-10 v-20 c0,-4 4,-8 8,-8 z" />
+    <!-- Milk drop accent -->
+    <path
+        android:fillColor="#81C784"
+        android:pathData="M54,52 c0,0 6,7 6,11 c0,3.3 -2.7,6 -6,6 c-3.3,0 -6,-2.7 -6,-6 c0,-4 6,-11 6,-11 z" />
+</vector>
