@@ -32,20 +32,21 @@ class HomeScreen extends StatelessWidget {
           todayRecord = null;
         }
 
-        // Weekly Summary (Monday - Sunday)
-        final weekRange = AppDateUtils.getWeekRangeForDate(todayIso, weekStartsWithMonday: true);
-        final weekStart = DateTime.parse(weekRange['start']!);
-        final weekEnd = DateTime.parse(weekRange['end']!);
+        // Phase 6.7/6.9: 10-Day Period Summary
+        final period = AppDateUtils.getCurrentBillingPeriod();
+        final periodStart = period['startDate'] as DateTime;
+        final periodEnd = period['endDate'] as DateTime;
+        final periodRangeDisplay = AppDateUtils.formatRangeDisplay(periodStart, periodEnd);
         
-        final weeklyRecords = provider.milkRecords.where((r) {
+        final periodRecords = provider.milkRecords.where((r) {
           final d = DateTime(r.date.year, r.date.month, r.date.day);
-          return (d.isAfter(weekStart) || d.isAtSameMomentAs(weekStart)) &&
-                 (d.isBefore(weekEnd) || d.isAtSameMomentAs(weekEnd));
+          return (d.isAfter(periodStart.subtract(const Duration(seconds: 1))) &&
+                 d.isBefore(periodEnd.add(const Duration(days: 1))));
         }).toList();
         
-        final weeklyQty = CalculationService.calculateQuantities(weeklyRecords);
-        final weeklyBillEstimate = (weeklyQty['cowTotal']! * provider.settings.cowRate) +
-            (weeklyQty['buffaloTotal']! * provider.settings.buffaloRate);
+        final periodQty = CalculationService.calculateQuantities(periodRecords);
+        final periodBillEstimate = (periodQty['cowTotal']! * provider.settings.cowRate) +
+            (periodQty['buffaloTotal']! * provider.settings.buffaloRate);
 
         // Monthly Summary
         final monthlyRecords = provider.milkRecords.where((r) =>
@@ -74,7 +75,15 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 20),
                 _buildTodayMilkCard(context, todayRecord, provider),
                 const SizedBox(height: 16),
-                _buildWeeklyMonthlyRow(context, provider, weeklyQty['total']!, weeklyBillEstimate, monthlyQty['total']!, monthlyAmountEstimate),
+                _buildPeriodMonthlyRow(
+                    context, 
+                    provider, 
+                    periodQty['total']!, 
+                    periodBillEstimate, 
+                    periodRangeDisplay,
+                    monthlyQty['total']!, 
+                    monthlyAmountEstimate
+                ),
                 const SizedBox(height: 16),
                 _buildUpcomingCalvingCard(context, provider, upcomingCalving),
                 const SizedBox(height: 24),
@@ -256,7 +265,15 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildWeeklyMonthlyRow(BuildContext context, DairyProvider provider, double weekQty, double weekBill, double monthQty, double monthAmount) {
+  Widget _buildPeriodMonthlyRow(
+      BuildContext context, 
+      DairyProvider provider, 
+      double periodQty, 
+      double periodBill, 
+      String periodRange,
+      double monthQty, 
+      double monthAmount
+  ) {
     final theme = Theme.of(context);
     final monthName = DateFormat('MMMM yyyy').format(DateTime.now());
 
@@ -275,17 +292,19 @@ class HomeScreen extends StatelessWidget {
                     const SizedBox(width: 6),
                     const Expanded(
                       child: Text(
-                        "This Week", 
+                        "Current Billing Period", 
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 4),
+                Text(periodRange, style: theme.textTheme.bodySmall?.copyWith(fontSize: 10, color: theme.colorScheme.outline)),
+                const SizedBox(height: 8),
                 Text("Total Milk:", style: theme.textTheme.bodySmall),
                 Text(
-                  weekQty > 0 ? AppDateUtils.formatQuantity(weekQty) : "No records", 
+                  periodQty > 0 ? AppDateUtils.formatQuantity(periodQty) : "No records", 
                   style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, fontSize: 14),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -294,7 +313,7 @@ class HomeScreen extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    AppDateUtils.formatCurrency(weekBill),
+                    AppDateUtils.formatCurrency(periodBill),
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: theme.colorScheme.primary,
