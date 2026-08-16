@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:dairymate/screens/main_navigation.dart';
+import 'package:dairymate/screens/splash_screen.dart';
 import 'package:dairymate/theme/app_theme.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
@@ -41,7 +41,7 @@ class DairyMateApp extends StatelessWidget {
             theme: AppTheme.lightTheme(),
             darkTheme: AppTheme.darkTheme(),
             themeMode: themeMode,
-            home: const MainNavigation(),
+            home: const SplashScreen(),
           );
         },
       ),

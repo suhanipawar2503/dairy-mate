@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
+import 'package:dairymate/services/auth_service.dart';
+import 'package:dairymate/screens/auth/login_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -10,6 +12,7 @@ class SettingsScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final provider = Provider.of<DairyProvider>(context);
+    final authService = AuthService();
 
     return Scaffold(
       appBar: AppBar(
@@ -117,6 +120,23 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 24),
 
+          // --- ACCOUNT & SESSION ---
+          _buildSectionHeader(context, 'Account', Icons.person_outline),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colorScheme.outlineVariant),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.logout, color: Colors.orange),
+              title: const Text('Logout'),
+              subtitle: const Text('Exit your current session'),
+              onTap: () => _confirmLogout(context, authService),
+            ),
+          ),
+          const SizedBox(height: 24),
+
           // --- DATA MANAGEMENT ---
           _buildSectionHeader(context, 'Data Management', Icons.storage_outlined),
           Card(
@@ -178,6 +198,35 @@ class SettingsScreen extends StatelessWidget {
               fontWeight: FontWeight.bold,
               letterSpacing: 1.2,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmLogout(BuildContext context, AuthService authService) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Logout?'),
+        content: const Text('Are you sure you want to logout from your account?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await authService.logout();
+              if (context.mounted) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (route) => false,
+                );
+              }
+            },
+            child: const Text('LOGOUT'),
           ),
         ],
       ),

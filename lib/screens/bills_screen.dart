@@ -162,7 +162,22 @@ class _BillsScreenState extends State<BillsScreen> {
 
                     _buildSectionTitle(context, 'Billing Period Summary'),
                     const SizedBox(height: 12),
-                    _buildPeriodSummaryCard(context, periodTotalMilk, periodEstimatedAmount, defaultCowRate, defaultBuffaloRate, provider),
+                    _buildPeriodSummaryCard(context, periodTotalMilk, periodEstimatedAmount, defaultCowRate, defaultBuffaloRate),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider, tillToday: true),
+                        icon: const Icon(Icons.history_edu),
+                        label: const Text('GENERATE TILL TODAY (DRAFT)'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colorScheme.primary,
+                          side: BorderSide(color: colorScheme.primary),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 32),
 
                     _buildSectionTitle(context, 'Billing Period History'),
@@ -415,7 +430,7 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Widget _buildPeriodSummaryCard(BuildContext context, double totalMilk, double estimatedAmount, double cowRate, double buffaloRate, DairyProvider provider) {
+  Widget _buildPeriodSummaryCard(BuildContext context, double totalMilk, double estimatedAmount, double cowRate, double buffaloRate) {
     return Column(
       children: [
         Row(
@@ -430,25 +445,7 @@ class _BillsScreenState extends State<BillsScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        Stack(
-          alignment: Alignment.centerRight,
-          children: [
-            _buildSmallSummary(context, 'Estimated Period Amount', AppDateUtils.formatCurrency(estimatedAmount), Icons.account_balance_wallet, Colors.green),
-            Padding(
-              padding: const EdgeInsets.only(right: 12.0),
-              child: TextButton.icon(
-                onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider, tillToday: true),
-                icon: const Icon(Icons.history_edu, size: 18),
-                label: const Text('GENERATE TILL TODAY (DRAFT)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                style: TextButton.styleFrom(
-                  backgroundColor: Colors.white24,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-              ),
-            ),
-          ],
-        ),
+        _buildSmallSummary(context, 'Estimated Period Amount', AppDateUtils.formatCurrency(estimatedAmount), Icons.account_balance_wallet, Colors.green),
       ],
     );
   }

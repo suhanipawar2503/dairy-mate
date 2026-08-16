@@ -83,11 +83,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
                 else
                   ...filteredRecords.map((record) => Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: InkWell(
-                      onTap: () => _showAddEditDialog(context, record),
-                      borderRadius: BorderRadius.circular(16),
-                      child: _buildRecordCard(context, record, theme),
-                    ),
+                    child: _buildRecordCard(context, record, theme),
                   )),
                 const SizedBox(height: 80), // Space for FAB
               ],
@@ -250,7 +246,16 @@ class _BreedingScreenState extends State<BreedingScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _buildStatusBadge(rec.status, statusColor),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined, size: 20),
+                          color: theme.colorScheme.primary,
+                          onPressed: () => _showAddEditDialog(context, rec),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const SizedBox(width: 8),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, size: 20),
                           color: theme.colorScheme.error,
