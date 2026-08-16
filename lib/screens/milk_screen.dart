@@ -47,12 +47,31 @@ class _MilkScreenState extends State<MilkScreen> {
     super.dispose();
   }
 
+  void _editRecord(MilkRecord record) {
+    setState(() {
+      _selectedDate = record.date;
+      _isEditing = true;
+      _editingId = record.id;
+      _cowDayController.text = record.cowDay.toString();
+      _cowNightController.text = record.cowNight.toString();
+      _buffaloDayController.text = record.buffaloDay.toString();
+      _buffaloNightController.text = record.buffaloNight.toString();
+    });
+
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+    _cowDayFocusNode.requestFocus();
+  }
+
   void _loadRecordForDate(DateTime date, {bool shouldScrollAndFocus = false}) {
     if (!mounted) return;
     final provider = Provider.of<DairyProvider>(context, listen: false);
     final dateIso = AppDateUtils.formatDateToIso(date);
     
-    MilkRecord? existing;
+     MilkRecord? existing;
     try {
       existing = provider.milkRecords.firstWhere(
         (r) => AppDateUtils.formatDateToIso(r.date) == dateIso,
@@ -105,28 +124,67 @@ class _MilkScreenState extends State<MilkScreen> {
       return;
     }
 
-    final record = MilkRecord(
-      id: _editingId ?? const Uuid().v4(),
-      date: _selectedDate,
-      cowDay: cowDay,
-      cowNight: cowNight,
-      buffaloDay: buffaloDay,
-      buffaloNight: buffaloNight,
-      updatedAt: DateTime.now(),
-    );
-
-    if (_isEditing) {
+    final dateIso = AppDateUtils.formatDateToIso(_selectedDate);
+    
+    // Logic to prevent duplicates and handle updates strictly
+    if (_isEditing && _editingId != null) {
+      // Direct update of the known ID
+      final record = MilkRecord(
+        id: _editingId!,
+        date: _selectedDate,
+        cowDay: cowDay,
+        cowNight: cowNight,
+        buffaloDay: buffaloDay,
+        buffaloNight: buffaloNight,
+        updatedAt: DateTime.now(),
+      );
       await provider.updateMilkRecord(record);
+      _showSuccessFeedback('Milk record updated successfully.');
     } else {
-      await provider.addMilkRecord(record);
+      // Check if a record already exists for this date (Prevents duplication if user manually changed date)
+      final existingIndex = provider.milkRecords.indexWhere(
+        (r) => AppDateUtils.formatDateToIso(r.date) == dateIso
+      );
+
+      final record = MilkRecord(
+        id: existingIndex != -1 ? provider.milkRecords[existingIndex].id : const Uuid().v4(),
+        date: _selectedDate,
+        cowDay: cowDay,
+        cowNight: cowNight,
+        buffaloDay: buffaloDay,
+        buffaloNight: buffaloNight,
+        updatedAt: DateTime.now(),
+      );
+
+      if (existingIndex != -1) {
+        await provider.updateMilkRecord(record);
+        _showSuccessFeedback('Milk record updated successfully.');
+      } else {
+        await provider.addMilkRecord(record);
+        _showSuccessFeedback('Milk record saved successfully!');
+      }
     }
 
-    if (!mounted) return;
+    // Refresh history and dashboard through provider
+    await provider.refreshAll();
 
+    // Exit edit mode and reset form
+    setState(() {
+      _isEditing = false;
+      _editingId = null;
+    });
+    _loadRecordForDate(DateTime.now());
+  }
+
+  void _showSuccessFeedback(String message) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Milk record ${_isEditing ? 'updated' : 'saved'} successfully!')),
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.green.shade800,
+      ),
     );
-    _loadRecordForDate(_selectedDate);
   }
 
   void _confirmDelete(MilkRecord record) {
@@ -276,7 +334,7 @@ class _MilkScreenState extends State<MilkScreen> {
                                 padding: const EdgeInsets.symmetric(vertical: 16),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                               ),
-                              child: Text(_isEditing ? 'UPDATE RECORD' : 'SAVE RECORD'),
+                              child: Text(_isEditing ? 'Update Milk Record' : 'SAVE RECORD'),
                             ),
                           ),
                         ],
@@ -300,7 +358,7 @@ class _MilkScreenState extends State<MilkScreen> {
                   final record = provider.milkRecords[index];
                   return MilkHistoryItem(
                     record: record,
-                    onEdit: () => _loadRecordForDate(record.date, shouldScrollAndFocus: true),
+                    onEdit: () => _editRecord(record),
                     onDelete: () => _confirmDelete(record),
                   );
                 },

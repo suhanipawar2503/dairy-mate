@@ -20,7 +20,7 @@ class MainNavigation extends StatelessWidget {
   final List<String> _titles = const [
     'DairyMate',
     'Milk Records',
-    'Weekly Bills',
+    'Billing Periods',
     'Breeding Records',
   ];
 

@@ -1,7 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
-import 'package:dairymate/models/weekly_bill.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 import 'package:dairymate/services/database_service.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
@@ -109,39 +109,39 @@ class LocalDairyRepository implements DairyRepository {
   }
 
   @override
-  Future<List<WeeklyBill>> getWeeklyBills() async {
+  Future<List<BillingPeriod>> getBillingPeriods() async {
     final db = await _dbService.database;
-    final List<Map<String, dynamic>> maps = await db.query('weekly_bills', orderBy: 'start_date DESC');
-    return List.generate(maps.length, (i) => WeeklyBill.fromMap(maps[i]));
+    final List<Map<String, dynamic>> maps = await db.query('billing_periods', orderBy: 'start_date DESC');
+    return List.generate(maps.length, (i) => BillingPeriod.fromMap(maps[i]));
   }
 
   @override
-  Future<WeeklyBill?> getWeeklyBill(String id) async {
+  Future<BillingPeriod?> getBillingPeriod(String id) async {
     final db = await _dbService.database;
     final List<Map<String, dynamic>> maps = await db.query(
-      'weekly_bills',
+      'billing_periods',
       where: 'id = ?',
       whereArgs: [id],
     );
     if (maps.isEmpty) return null;
-    return WeeklyBill.fromMap(maps.first);
+    return BillingPeriod.fromMap(maps.first);
   }
 
   @override
-  Future<void> saveWeeklyBill(WeeklyBill bill) async {
+  Future<void> saveBillingPeriod(BillingPeriod period) async {
     final db = await _dbService.database;
     await db.insert(
-      'weekly_bills',
-      bill.toMap(),
+      'billing_periods',
+      period.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
 
   @override
-  Future<void> deleteWeeklyBill(String id) async {
+  Future<void> deleteBillingPeriod(String id) async {
     final db = await _dbService.database;
     await db.delete(
-      'weekly_bills',
+      'billing_periods',
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -163,5 +163,15 @@ class LocalDairyRepository implements DairyRepository {
       settings.toMap(),
       where: 'id = 1',
     );
+  }
+
+  @override
+  Future<void> deleteAllData() async {
+    final db = await _dbService.database;
+    await db.transaction((txn) async {
+      await txn.delete('milk_records');
+      await txn.delete('breeding_records');
+      await txn.delete('billing_periods');
+    });
   }
 }

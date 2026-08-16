@@ -32,10 +32,15 @@ class HomeScreen extends StatelessWidget {
           todayRecord = null;
         }
 
-        // Phase 6.7/6.9: 10-Day Period Summary
-        final period = AppDateUtils.getCurrentBillingPeriod();
+        // Hardcoded defaults for home screen estimations since permanent settings are removed
+        const defaultCowRate = 42.0;
+        const defaultBuffaloRate = 60.0;
+
+        // Phase 6.9: Current Billing Period Summary (10-day period)
+        final period = CalculationService.getCurrentBillingPeriod();
         final periodStart = period['startDate'] as DateTime;
         final periodEnd = period['endDate'] as DateTime;
+        final periodNum = period['periodNumber'] as int;
         final periodRangeDisplay = AppDateUtils.formatRangeDisplay(periodStart, periodEnd);
         
         final periodRecords = provider.milkRecords.where((r) {
@@ -44,16 +49,22 @@ class HomeScreen extends StatelessWidget {
                  d.isBefore(periodEnd.add(const Duration(days: 1))));
         }).toList();
         
-        final periodQty = CalculationService.calculateQuantities(periodRecords);
-        final periodBillEstimate = (periodQty['cowTotal']! * provider.settings.cowRate) +
-            (periodQty['buffaloTotal']! * provider.settings.buffaloRate);
+        final periodBill = CalculationService.calculatePeriodBill(
+          records: periodRecords,
+          startDate: periodStart,
+          endDate: periodEnd,
+          cowRate: defaultCowRate,
+          buffaloRate: defaultBuffaloRate,
+        );
+        final periodQtyTotal = periodBill.totalMilk;
+        final periodBillEstimate = periodBill.totalAmount;
 
         // Monthly Summary
         final monthlyRecords = provider.milkRecords.where((r) =>
             r.date.year == now.year && r.date.month == now.month).toList();
         final monthlyQty = CalculationService.calculateQuantities(monthlyRecords);
-        final monthlyAmountEstimate = (monthlyQty['cowTotal']! * provider.settings.cowRate) +
-            (monthlyQty['buffaloTotal']! * provider.settings.buffaloRate);
+        final monthlyAmountEstimate = (monthlyQty['cowTotal']! * defaultCowRate) +
+            (monthlyQty['buffaloTotal']! * defaultBuffaloRate);
 
         // Upcoming Calving (Nearest Active Record)
         BreedingRecord? upcomingCalving;
@@ -78,7 +89,8 @@ class HomeScreen extends StatelessWidget {
                 _buildPeriodMonthlyRow(
                     context, 
                     provider, 
-                    periodQty['total']!, 
+                    periodNum,
+                    periodQtyTotal,
                     periodBillEstimate, 
                     periodRangeDisplay,
                     monthlyQty['total']!, 
@@ -268,6 +280,7 @@ class HomeScreen extends StatelessWidget {
   Widget _buildPeriodMonthlyRow(
       BuildContext context, 
       DairyProvider provider, 
+      int periodNum,
       double periodQty, 
       double periodBill, 
       String periodRange,
@@ -290,10 +303,10 @@ class HomeScreen extends StatelessWidget {
                   children: [
                     Icon(Icons.calendar_month, size: 18, color: theme.colorScheme.primary),
                     const SizedBox(width: 6),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        "Current Billing Period", 
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                        "Bill Period #$periodNum", 
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -302,14 +315,14 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(periodRange, style: theme.textTheme.bodySmall?.copyWith(fontSize: 10, color: theme.colorScheme.outline)),
                 const SizedBox(height: 8),
-                Text("Total Milk:", style: theme.textTheme.bodySmall),
+                Text("Milk Collected:", style: theme.textTheme.bodySmall),
                 Text(
                   periodQty > 0 ? AppDateUtils.formatQuantity(periodQty) : "No records", 
                   style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, fontSize: 14),
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 6),
-                Text("Estimated Bill:", style: theme.textTheme.bodySmall),
+                Text("Estimated Amt:", style: theme.textTheme.bodySmall),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(

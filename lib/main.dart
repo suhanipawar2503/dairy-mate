@@ -20,13 +20,30 @@ class DairyMateApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => DairyProvider(repository ?? LocalDairyRepository()),
-      child: MaterialApp(
-        title: 'DairyMate',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme(),
-        darkTheme: AppTheme.darkTheme(),
-        themeMode: ThemeMode.system,
-        home: const MainNavigation(),
+      child: Consumer<DairyProvider>(
+        builder: (context, provider, child) {
+          final themeModeStr = provider.settings.themeMode;
+          ThemeMode themeMode;
+          switch (themeModeStr) {
+            case 'light':
+              themeMode = ThemeMode.light;
+              break;
+            case 'dark':
+              themeMode = ThemeMode.dark;
+              break;
+            default:
+              themeMode = ThemeMode.system;
+          }
+
+          return MaterialApp(
+            title: 'DairyMate',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme(),
+            darkTheme: AppTheme.darkTheme(),
+            themeMode: themeMode,
+            home: const MainNavigation(),
+          );
+        },
       ),
     );
   }

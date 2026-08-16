@@ -6,6 +6,7 @@ class AppDateUtils {
   static final DateFormat displayFormatWithDay = DateFormat('EEEE, dd MMM yyyy');
   static final DateFormat monthYearFormat = DateFormat('MMMM yyyy');
   static final DateFormat shortMonthFormat = DateFormat('MMM yyyy');
+  static final DateFormat shortDateFormat = DateFormat('d MMM');
 
   static String getTodayIso() {
     return isoFormat.format(DateTime.now());
@@ -22,6 +23,10 @@ class AppDateUtils {
 
   static String formatDateToIso(DateTime date) {
     return isoFormat.format(date);
+  }
+
+  static String formatShortDate(DateTime date) {
+    return shortDateFormat.format(date);
   }
 
   static String getAdjacentIsoDate(String isoDate, int daysToAdd) {
@@ -113,29 +118,14 @@ class AppDateUtils {
     }
   }
 
-  static String formatWeekRangeDisplay(String startIso, String endIso) {
+  // Terminology updated: formatPeriodRangeDisplay
+  static String formatPeriodRangeDisplay(String startIso, String endIso) {
     try {
       final startDate = isoFormat.parse(startIso);
       final endDate = isoFormat.parse(endIso);
       return formatRangeDisplay(startDate, endDate);
     } catch (e) {
       return '$startIso - $endIso';
-    }
-  }
-
-  static Map<String, String> getWeekRangeForDate(String isoDate, {bool weekStartsWithMonday = true}) {
-    try {
-      final date = isoFormat.parse(isoDate);
-      int weekday = date.weekday; 
-      int daysToSubtract = weekStartsWithMonday ? weekday - 1 : weekday % 7;
-      final startDate = date.subtract(Duration(days: daysToSubtract));
-      final endDate = startDate.add(const Duration(days: 6));
-      return {
-        'start': isoFormat.format(startDate),
-        'end': isoFormat.format(endDate),
-      };
-    } catch (e) {
-      return {'start': isoDate, 'end': isoDate};
     }
   }
 }

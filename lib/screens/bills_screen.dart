@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
-import 'package:dairymate/models/weekly_bill.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
@@ -55,8 +55,14 @@ class _BillsScreenState extends State<BillsScreen> {
 
         final monthlyQty = CalculationService.calculateQuantities(monthRecords);
         final totalMilk = monthlyQty['total'] ?? 0.0;
-        final monthlyAmount = (monthlyQty['cowTotal'] ?? 0.0) * provider.settings.cowRate +
-            (monthlyQty['buffaloTotal'] ?? 0.0) * provider.settings.buffaloRate;
+        
+        // Use hardcoded defaults for summary estimation since permanent rates are removed
+        const defaultCowRate = 42.0;
+        const defaultBuffaloRate = 60.0;
+        
+        final monthlyAmount = (monthlyQty['cowTotal'] ?? 0.0) * defaultCowRate +
+            (monthlyQty['buffaloTotal'] ?? 0.0) * defaultBuffaloRate;
+            
         final avgDaily = CalculationService.calculateAverageDailyMilk(monthRecords);
         
         MilkRecord? highestDay;
@@ -64,7 +70,7 @@ class _BillsScreenState extends State<BillsScreen> {
           highestDay = monthRecords.reduce((a, b) => a.totalMilk > b.totalMilk ? a : b);
         }
 
-        final currentPeriod = AppDateUtils.getCurrentBillingPeriod();
+        final currentPeriod = CalculationService.getCurrentBillingPeriod();
         final periodStart = currentPeriod['startDate'] as DateTime;
         final periodEnd = currentPeriod['endDate'] as DateTime;
 
@@ -76,32 +82,32 @@ class _BillsScreenState extends State<BillsScreen> {
 
         final periodQty = CalculationService.calculateQuantities(currentPeriodRecords);
         final periodTotalMilk = periodQty['total'] ?? 0.0;
-        final periodEstimatedAmount = (periodQty['cowTotal'] ?? 0.0) * provider.settings.cowRate +
-            (periodQty['buffaloTotal'] ?? 0.0) * provider.settings.buffaloRate;
+        final periodEstimatedAmount = (periodQty['cowTotal'] ?? 0.0) * defaultCowRate +
+            (periodQty['buffaloTotal'] ?? 0.0) * defaultBuffaloRate;
 
-        List<WeeklyBill> filteredBills = provider.weeklyBills.where((bill) {
+        List<BillingPeriod> filteredPeriods = provider.weeklyBills.where((period) {
           final now = DateTime.now();
           bool matchesFilter = true;
           switch (_activeFilter) {
             case BillFilter.thisMonth:
-              matchesFilter = bill.startDate.year == now.year && bill.startDate.month == now.month;
+              matchesFilter = period.startDate.year == now.year && period.startDate.month == now.month;
               break;
             case BillFilter.lastMonth:
               final lastMonth = DateTime(now.year, now.month - 1);
-              matchesFilter = bill.startDate.year == lastMonth.year && bill.startDate.month == lastMonth.month;
+              matchesFilter = period.startDate.year == lastMonth.year && period.startDate.month == lastMonth.month;
               break;
             case BillFilter.thisYear:
-              matchesFilter = bill.startDate.year == now.year;
+              matchesFilter = period.startDate.year == now.year;
               break;
             case BillFilter.all:
               matchesFilter = true;
               break;
             case BillFilter.custom:
               if (_customRange != null) {
-                matchesFilter = (bill.startDate.isAfter(_customRange!.start.subtract(const Duration(seconds: 1))) &&
-                                bill.startDate.isBefore(_customRange!.end.add(const Duration(days: 1))));
+                matchesFilter = (period.startDate.isAfter(_customRange!.start.subtract(const Duration(seconds: 1))) &&
+                                period.startDate.isBefore(_customRange!.end.add(const Duration(days: 1))));
               } else {
-                matchesFilter = bill.startDate.year == _selectedMonth.year && bill.startDate.month == _selectedMonth.month;
+                matchesFilter = period.startDate.year == _selectedMonth.year && period.startDate.month == _selectedMonth.month;
               }
               break;
           }
@@ -110,18 +116,18 @@ class _BillsScreenState extends State<BillsScreen> {
 
           if (_searchQuery.isNotEmpty) {
             final query = _searchQuery.toLowerCase();
-            final rangeDisplay = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate).toLowerCase();
-            final monthName = DateFormat('MMMM').format(bill.startDate).toLowerCase();
-            return rangeDisplay.contains(query) || monthName.contains(query) || bill.startDate.year.toString().contains(query);
+            final rangeDisplay = AppDateUtils.formatRangeDisplay(period.startDate, period.endDate).toLowerCase();
+            final monthName = DateFormat('MMMM').format(period.startDate).toLowerCase();
+            return rangeDisplay.contains(query) || monthName.contains(query) || period.startDate.year.toString().contains(query);
           }
           return true;
         }).toList();
 
         switch (_activeSort) {
-          case BillSort.newest: filteredBills.sort((a, b) => b.startDate.compareTo(a.startDate)); break;
-          case BillSort.oldest: filteredBills.sort((a, b) => a.startDate.compareTo(b.startDate)); break;
-          case BillSort.highestAmount: filteredBills.sort((a, b) => b.totalAmount.compareTo(a.totalAmount)); break;
-          case BillSort.lowestAmount: filteredBills.sort((a, b) => a.totalAmount.compareTo(b.totalAmount)); break;
+          case BillSort.newest: filteredPeriods.sort((a, b) => b.startDate.compareTo(a.startDate)); break;
+          case BillSort.oldest: filteredPeriods.sort((a, b) => a.startDate.compareTo(b.startDate)); break;
+          case BillSort.highestAmount: filteredPeriods.sort((a, b) => b.totalAmount.compareTo(a.totalAmount)); break;
+          case BillSort.lowestAmount: filteredPeriods.sort((a, b) => a.totalAmount.compareTo(b.totalAmount)); break;
         }
 
         return Scaffold(
@@ -154,12 +160,12 @@ class _BillsScreenState extends State<BillsScreen> {
                           ),
                     ),
 
-                    _buildSectionTitle(context, 'Period Summary'),
+                    _buildSectionTitle(context, 'Billing Period Summary'),
                     const SizedBox(height: 12),
-                    _buildPeriodSummaryCard(context, periodTotalMilk, periodEstimatedAmount, provider.settings),
+                    _buildPeriodSummaryCard(context, periodTotalMilk, periodEstimatedAmount, defaultCowRate, defaultBuffaloRate, provider),
                     const SizedBox(height: 32),
 
-                    _buildSectionTitle(context, 'Billing History'),
+                    _buildSectionTitle(context, 'Billing Period History'),
                     const SizedBox(height: 12),
                     _buildSearchAndSortBar(colorScheme),
                     const SizedBox(height: 12),
@@ -171,11 +177,18 @@ class _BillsScreenState extends State<BillsScreen> {
                       transitionBuilder: (Widget child, Animation<double> animation) {
                         return FadeTransition(opacity: animation, child: child);
                       },
-                      child: filteredBills.isEmpty
-                        ? _buildEmptyState(context, "No bills match your criteria.", Icons.receipt_long_outlined, isHistory: true)
+                      child: filteredPeriods.isEmpty
+                        ? _buildEmptyState(context, "No billing periods found.", Icons.receipt_long_outlined, isHistory: true)
                         : Column(
-                            key: ValueKey('history_${filteredBills.length}_$_searchQuery$_activeFilter'),
-                            children: filteredBills.map((bill) => _buildBillCard(context, bill, provider, filteredBills.indexOf(bill) + 1)).toList(),
+                            key: ValueKey('history_${filteredPeriods.length}_$_searchQuery$_activeFilter'),
+                            children: filteredPeriods.asMap().entries.map((entry) {
+                              final period = entry.value;
+                              
+                              final pInfo = CalculationService.getBillingPeriodForDate(period.startDate);
+                              final periodNum = pInfo['periodNumber'] as int;
+                              
+                              return _buildBillCard(context, period, provider, periodNum);
+                            }).toList(),
                           ),
                     ),
                     const SizedBox(height: 80),
@@ -198,7 +211,7 @@ class _BillsScreenState extends State<BillsScreen> {
                               const CircularProgressIndicator(),
                               const SizedBox(height: 20),
                               Text(
-                                "Generating Period Bill...",
+                                "Generating Billing Period...",
                                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                               ),
                             ],
@@ -213,7 +226,7 @@ class _BillsScreenState extends State<BillsScreen> {
           floatingActionButton: FloatingActionButton.extended(
             onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider),
             icon: const Icon(Icons.add_chart),
-            label: const Text('Generate Period Bill'),
+            label: const Text('Generate Billing Period'),
           ),
         );
       },
@@ -261,7 +274,7 @@ class _BillsScreenState extends State<BillsScreen> {
         IconButton(
           onPressed: () => _showSortMenu(context),
           icon: const Icon(Icons.sort),
-          tooltip: 'Sort Bills',
+          tooltip: 'Sort Billing Periods',
           style: IconButton.styleFrom(
             backgroundColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
           ),
@@ -402,22 +415,40 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Widget _buildPeriodSummaryCard(BuildContext context, double totalMilk, double estimatedAmount, dynamic settings) {
+  Widget _buildPeriodSummaryCard(BuildContext context, double totalMilk, double estimatedAmount, double cowRate, double buffaloRate, DairyProvider provider) {
     return Column(
       children: [
         Row(
           children: [
             Expanded(
-              child: _buildSmallSummary(context, 'Current Period Milk', AppDateUtils.formatQuantity(totalMilk), Icons.water_drop, Colors.blue),
+              child: _buildSmallSummary(context, 'Billing Period Milk', AppDateUtils.formatQuantity(totalMilk), Icons.water_drop, Colors.blue),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: _buildSmallSummary(context, 'Milk Rates', 'C:₹${settings.cowRate.toInt()} | B:₹${settings.buffaloRate.toInt()}', Icons.currency_rupee, Colors.orange),
+              child: _buildSmallSummary(context, 'Current Rates', 'C:₹${cowRate.toInt()} | B:₹${buffaloRate.toInt()}', Icons.currency_rupee, Colors.orange),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        _buildSmallSummary(context, 'Estimated Period Amount', AppDateUtils.formatCurrency(estimatedAmount), Icons.account_balance_wallet, Colors.green),
+        Stack(
+          alignment: Alignment.centerRight,
+          children: [
+            _buildSmallSummary(context, 'Estimated Period Amount', AppDateUtils.formatCurrency(estimatedAmount), Icons.account_balance_wallet, Colors.green),
+            Padding(
+              padding: const EdgeInsets.only(right: 12.0),
+              child: TextButton.icon(
+                onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider, tillToday: true),
+                icon: const Icon(Icons.history_edu, size: 18),
+                label: const Text('GENERATE TILL TODAY (DRAFT)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.white24,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -472,17 +503,23 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Widget _buildBillCard(BuildContext context, WeeklyBill bill, DairyProvider provider, int index) {
+  Widget _buildBillCard(BuildContext context, BillingPeriod period, DairyProvider provider, int periodNumber) {
     final theme = Theme.of(context);
-    final range = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate);
+    final colorScheme = theme.colorScheme;
+    final range = AppDateUtils.formatRangeDisplay(period.startDate, period.endDate);
+    
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: bill))),
+        onTap: () => Navigator.push(
+          context, 
+          MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: period))
+        ),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -491,22 +528,48 @@ class _BillsScreenState extends State<BillsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Bill #$index", style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.bold)),
-                        Text(range, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                        Row(
+                          children: [
+                            Text(
+                              "Bill Number: #$periodNumber",
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colorScheme.primary, 
+                                fontWeight: FontWeight.bold
+                              )
+                            ),
+                            if (period.isDraft) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.orange.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  "DRAFT",
+                                  style: TextStyle(
+                                    color: Colors.orange,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          "Billing Period: $range", 
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)
+                        ),
                       ],
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
-                    child: Text(AppDateUtils.formatCurrency(bill.totalAmount), style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontWeight: FontWeight.bold)),
-                  ),
-                  const SizedBox(width: 8),
                   IconButton(
                     icon: const Icon(Icons.delete_outline, size: 22),
-                    color: theme.colorScheme.error,
-                    tooltip: 'Delete Bill',
-                    onPressed: () => _confirmDelete(context, bill, provider),
+                    color: colorScheme.error,
+                    tooltip: 'Delete Billing Period',
+                    onPressed: () => _confirmDelete(context, period, provider),
                     constraints: const BoxConstraints(),
                     padding: EdgeInsets.zero,
                   ),
@@ -516,9 +579,8 @@ class _BillsScreenState extends State<BillsScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildBillDetail(context, 'Cow', AppDateUtils.formatQuantity(bill.cowQuantity)),
-                  _buildBillDetail(context, 'Buffalo', AppDateUtils.formatQuantity(bill.buffaloQuantity)),
-                  _buildBillDetail(context, 'Total', AppDateUtils.formatQuantity(bill.totalMilk)),
+                  _buildBillDetail(context, 'Total Milk', AppDateUtils.formatQuantity(period.totalMilk)),
+                  _buildBillDetail(context, 'Total Amount', AppDateUtils.formatCurrency(period.totalAmount)),
                 ],
               ),
             ],
@@ -555,7 +617,7 @@ class _BillsScreenState extends State<BillsScreen> {
             Text(message, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
             const SizedBox(height: 8),
             Text(
-              isHistory ? "Try adjusting your filters or generate a new bill." : "Record daily production to see monthly stats.",
+              isHistory ? "Try adjusting your filters or generate a new billing period." : "Record daily production to see monthly stats.",
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
               textAlign: TextAlign.center,
             ),
@@ -601,20 +663,26 @@ class _BillsScreenState extends State<BillsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating));
   }
 
-  Future<void> _handleGenerateBill(BuildContext context, DairyProvider provider) async {
+  Future<void> _handleGenerateBill(BuildContext context, DairyProvider provider, {bool tillToday = false}) async {
     final now = DateTime.now();
-    final period = AppDateUtils.getBillingPeriodForDate(now);
+    final period = CalculationService.getBillingPeriodForDate(now);
     final startDate = period['startDate'] as DateTime;
-    final endDate = period['endDate'] as DateTime;
+    
+    // If tillToday is true, use now as endDate, otherwise use the period end date
+    final endDate = tillToday ? now : (period['endDate'] as DateTime);
 
-    final existing = provider.weeklyBills.where((b) =>
-      AppDateUtils.formatDateToIso(b.startDate) == AppDateUtils.formatDateToIso(startDate) &&
-      AppDateUtils.formatDateToIso(b.endDate) == AppDateUtils.formatDateToIso(endDate)
-    ).firstOrNull;
+    // Check if a finalized bill already exists for this exact period
+    if (!tillToday) {
+      final existing = provider.weeklyBills.any((b) =>
+        b.status == BillStatus.finalized &&
+        AppDateUtils.formatDateToIso(b.startDate) == AppDateUtils.formatDateToIso(startDate) &&
+        AppDateUtils.formatDateToIso(b.endDate) == AppDateUtils.formatDateToIso(endDate)
+      );
 
-    if (existing != null) {
-      _showFeedback('Period bill already exists.');
-      return;
+      if (existing) {
+        _showFeedback('Billing period already exists.');
+        return;
+      }
     }
 
     final records = provider.milkRecords.where((r) {
@@ -628,12 +696,16 @@ class _BillsScreenState extends State<BillsScreen> {
       return;
     }
 
+    // Default rates to show in dialog
+    const defaultCowRate = 42.0;
+    const defaultBuffaloRate = 60.0;
+
     final rates = await showDialog<Map<String, double>>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => _GenerateBillDialog(
-        initialCowRate: provider.settings.cowRate,
-        initialBuffaloRate: provider.settings.buffaloRate,
+      builder: (context) => const _GenerateBillDialog(
+        initialCowRate: defaultCowRate,
+        initialBuffaloRate: defaultBuffaloRate,
       ),
     );
 
@@ -646,29 +718,26 @@ class _BillsScreenState extends State<BillsScreen> {
     try {
       await Future.delayed(const Duration(milliseconds: 600));
       
-      final customSettings = provider.settings.copyWith(
-        cowRate: cowRate,
-        buffaloRate: buffaloRate,
-      );
-
-      final bill = CalculationService.calculateWeeklyBill(
+      final periodBill = CalculationService.calculatePeriodBill(
         records: records,
         startDate: startDate,
         endDate: endDate,
-        settings: customSettings,
+        cowRate: cowRate,
+        buffaloRate: buffaloRate,
+        status: tillToday ? BillStatus.draft : BillStatus.finalized,
       );
-      await provider.saveWeeklyBill(bill);
-      _showFeedback('Period bill generated successfully.');
+      await provider.saveWeeklyBill(periodBill);
+      _showFeedback(tillToday ? 'Draft billing period generated successfully' : 'Billing period generated successfully');
     } catch (e) {
-      _showFeedback('Error generating bill: $e');
+      _showFeedback('Error generating billing period: $e');
     } finally {
       if (mounted) setState(() => _isGenerating = false);
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, WeeklyBill bill, DairyProvider provider) async {
-    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Delete Period Bill?'), content: const Text('This action cannot be undone.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')), TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error), child: const Text('DELETE'))]));
-    if (confirmed == true) { await provider.deleteWeeklyBill(bill.id); _showFeedback('Bill deleted successfully.'); }
+  Future<void> _confirmDelete(BuildContext context, BillingPeriod period, DairyProvider provider) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Delete Billing Period?'), content: const Text('This action cannot be undone.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')), TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error), child: const Text('DELETE'))]));
+    if (confirmed == true) { await provider.deleteWeeklyBill(period.id); _showFeedback('Billing period deleted successfully.'); }
   }
 }
 
@@ -693,8 +762,12 @@ class _GenerateBillDialogState extends State<_GenerateBillDialog> {
   @override
   void initState() {
     super.initState();
-    _cowRateController = TextEditingController(text: widget.initialCowRate.toString());
-    _buffaloRateController = TextEditingController(text: widget.initialBuffaloRate.toString());
+    _cowRateController = TextEditingController(
+      text: widget.initialCowRate % 1 == 0 ? widget.initialCowRate.toInt().toString() : widget.initialCowRate.toString()
+    );
+    _buffaloRateController = TextEditingController(
+      text: widget.initialBuffaloRate % 1 == 0 ? widget.initialBuffaloRate.toInt().toString() : widget.initialBuffaloRate.toString()
+    );
   }
 
   @override

@@ -1,6 +1,6 @@
 import 'package:uuid/uuid.dart';
 import 'package:dairymate/models/milk_record.dart';
-import 'package:dairymate/models/weekly_bill.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
@@ -15,20 +15,32 @@ class MilkStats {
 }
 
 class CalculationService {
-  static double calculateCowTotal(MilkRecord record) => record.cowDay + record.cowNight;
+  // -----------------------------
+  // Milk Calculations
+  // -----------------------------
 
-  static double calculateBuffaloTotal(MilkRecord record) => record.buffaloDay + record.buffaloNight;
+  static double calculateCowTotal(MilkRecord record) =>
+      record.cowDay + record.cowNight;
 
-  static double calculateTotalMilk(MilkRecord record) => calculateCowTotal(record) + calculateBuffaloTotal(record);
+  static double calculateBuffaloTotal(MilkRecord record) =>
+      record.buffaloDay + record.buffaloNight;
+
+  static double calculateTotalMilk(MilkRecord record) =>
+      calculateCowTotal(record) + calculateBuffaloTotal(record);
 
   static Map<String, double> calculateQuantities(List<MilkRecord> records) {
-    double cowDay = 0, cowNight = 0, buffaloDay = 0, buffaloNight = 0;
-    for (var r in records) {
+    double cowDay = 0;
+    double cowNight = 0;
+    double buffaloDay = 0;
+    double buffaloNight = 0;
+
+    for (final r in records) {
       cowDay += r.cowDay;
       cowNight += r.cowNight;
       buffaloDay += r.buffaloDay;
       buffaloNight += r.buffaloNight;
     }
+
     return {
       'cowDay': cowDay,
       'cowNight': cowNight,
@@ -42,25 +54,34 @@ class CalculationService {
 
   static MilkStats calculateMilkStats(List<MilkRecord> records) {
     if (records.isEmpty) {
-      return MilkStats(todayTotal: 0.0, monthlyAverage: 0.0);
+      return MilkStats(todayTotal: 0, monthlyAverage: 0);
     }
 
-    final today = AppDateUtils.formatDateToIso(DateTime.now());
-    double todayTotal = 0.0;
+    final todayIso = AppDateUtils.formatDateToIso(DateTime.now());
+
+    double todayTotal = 0;
+
     try {
       final todayRecord = records.firstWhere(
-        (r) => AppDateUtils.formatDateToIso(r.date) == today,
+            (r) => AppDateUtils.formatDateToIso(r.date) == todayIso,
       );
       todayTotal = todayRecord.totalMilk;
     } catch (_) {}
 
     final now = DateTime.now();
-    final firstOfMonth = DateTime(now.year, now.month, 1);
-    final monthRecords = records.where((r) => r.date.isAfter(firstOfMonth.subtract(const Duration(seconds: 1)))).toList();
-    
-    double monthlyAverage = 0.0;
+
+    final monthRecords = records.where((r) {
+      return r.date.year == now.year && r.date.month == now.month;
+    }).toList();
+
+    double monthlyAverage = 0;
+
     if (monthRecords.isNotEmpty) {
-      final total = monthRecords.fold(0.0, (sum, r) => sum + r.totalMilk);
+      final total = monthRecords.fold<double>(
+        0,
+            (sum, r) => sum + r.totalMilk,
+      );
+
       monthlyAverage = total / monthRecords.length;
     }
 
@@ -70,19 +91,81 @@ class CalculationService {
     );
   }
 
-  static WeeklyBill calculateWeeklyBill({
+  // -----------------------------
+  // Phase 6.7 - 10-Day Billing
+  // -----------------------------
+
+  static Map<String, dynamic> getBillingPeriodForDate(DateTime date) {
+    final year = date.year;
+    final month = date.month;
+
+    if (date.day <= 10) {
+      return {
+        'startDate': DateTime(year, month, 1),
+        'endDate': DateTime(year, month, 10),
+        'periodNumber': 1,
+      };
+    }
+
+    if (date.day <= 20) {
+      return {
+        'startDate': DateTime(year, month, 11),
+        'endDate': DateTime(year, month, 20),
+        'periodNumber': 2,
+      };
+    }
+
+    return {
+      'startDate': DateTime(year, month, 21),
+      'endDate': DateTime(year, month + 1, 0), // Last day
+      'periodNumber': 3,
+    };
+  }
+
+  static Map<String, dynamic> getCurrentBillingPeriod() {
+    return getBillingPeriodForDate(DateTime.now());
+  }
+
+  static String getBillingPeriodTitle(DateTime start, DateTime end) {
+    return "${AppDateUtils.formatShortDate(start)} - ${AppDateUtils.formatShortDate(end)}";
+  }
+
+  static int getBillNumber(DateTime startDate) {
+    if (startDate.day == 1) return 1;
+    if (startDate.day == 11) return 2;
+    return 3;
+  }
+
+  static BillingPeriod calculatePeriodBill({
     required List<MilkRecord> records,
     required DateTime startDate,
     required DateTime endDate,
-    required AppSettings settings,
+    required double cowRate,
+    required double buffaloRate,
+    BillStatus status = BillStatus.draft,
   }) {
-    final qty = calculateQuantities(records);
-    final cowAmount = qty['cowTotal']! * settings.cowRate;
-    final buffaloAmount = qty['buffaloTotal']! * settings.buffaloRate;
+    // Sort records to find the actual first entry date
+    final sortedRecords = List<MilkRecord>.from(records)..sort((a, b) => a.date.compareTo(b.date));
 
-    return WeeklyBill(
+    // Adjust startDate to the first record date if it's after the provided standard startDate
+    DateTime actualStart = startDate;
+    if (sortedRecords.isNotEmpty) {
+      final firstRecordDate = sortedRecords.first.date;
+      final simplifiedFirstDate = DateTime(firstRecordDate.year, firstRecordDate.month, firstRecordDate.day);
+      // "ignore leading days with no milk records"
+      if (simplifiedFirstDate.isAfter(startDate)) {
+        actualStart = simplifiedFirstDate;
+      }
+    }
+
+    final qty = calculateQuantities(records);
+
+    final cowAmount = qty['cowTotal']! * cowRate;
+    final buffaloAmount = qty['buffaloTotal']! * buffaloRate;
+
+    return BillingPeriod(
       id: const Uuid().v4(),
-      startDate: startDate,
+      startDate: actualStart,
       endDate: endDate,
       cowDayQuantity: qty['cowDay']!,
       cowNightQuantity: qty['cowNight']!,
@@ -90,24 +173,42 @@ class CalculationService {
       buffaloDayQuantity: qty['buffaloDay']!,
       buffaloNightQuantity: qty['buffaloNight']!,
       buffaloQuantity: qty['buffaloTotal']!,
-      cowRate: settings.cowRate,
-      buffaloRate: settings.buffaloRate,
+      cowRate: cowRate,
+      buffaloRate: buffaloRate,
       cowAmount: cowAmount,
       buffaloAmount: buffaloAmount,
       totalAmount: cowAmount + buffaloAmount,
+      dailyRecords: sortedRecords,
+      status: status,
     );
   }
 
+  // -----------------------------
+  // Statistics
+  // -----------------------------
+
   static double calculateAverageDailyMilk(List<MilkRecord> records) {
-    if (records.isEmpty) return 0.0;
-    final total = records.fold(0.0, (sum, r) => sum + r.totalMilk);
+    if (records.isEmpty) return 0;
+
+    final total = records.fold<double>(
+      0,
+          (sum, r) => sum + r.totalMilk,
+    );
+
     return total / records.length;
   }
 
-  static DateTime calculateExpectedCalvingDate(DateTime breedingDate, String category, AppSettings settings) {
-    final days = category.toLowerCase() == 'cow' 
-        ? settings.cowGestationDays 
-        : settings.buffaloGestationDays;
+  // -----------------------------
+  // Breeding
+  // -----------------------------
+
+  static DateTime calculateExpectedCalvingDate(
+      DateTime breedingDate,
+      String category,
+      AppSettings settings,
+      ) {
+    final days = category.toLowerCase() == 'cow' ? 283 : 310;
+
     return breedingDate.add(Duration(days: days));
   }
 }

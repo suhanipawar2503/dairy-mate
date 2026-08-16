@@ -1,6 +1,6 @@
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
-import 'package:dairymate/models/weekly_bill.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 
 abstract class DairyRepository {
@@ -19,12 +19,15 @@ abstract class DairyRepository {
   Future<void> deleteBreedingRecord(String id);
 
   // BILLS
-  Future<List<WeeklyBill>> getWeeklyBills();
-  Future<WeeklyBill?> getWeeklyBill(String id);
-  Future<void> saveWeeklyBill(WeeklyBill bill);
-  Future<void> deleteWeeklyBill(String id);
+  Future<List<BillingPeriod>> getBillingPeriods();
+  Future<BillingPeriod?> getBillingPeriod(String id);
+  Future<void> saveBillingPeriod(BillingPeriod period);
+  Future<void> deleteBillingPeriod(String id);
 
   // SETTINGS
   Future<AppSettings> getSettings();
   Future<void> updateSettings(AppSettings settings);
+
+  // DATA MANAGEMENT
+  Future<void> deleteAllData();
 }

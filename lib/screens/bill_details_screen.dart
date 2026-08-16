@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
-import 'package:dairymate/models/weekly_bill.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 class BillDetailsScreen extends StatelessWidget {
-  final WeeklyBill bill;
+  final BillingPeriod bill;
 
   const BillDetailsScreen({super.key, required this.bill});
 
@@ -17,7 +17,7 @@ class BillDetailsScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Bill Details'),
+        title: const Text('Billing Period Details'),
       ),
       body: Consumer<DairyProvider>(
         builder: (context, provider, child) {
@@ -25,15 +25,8 @@ class BillDetailsScreen extends StatelessWidget {
             return const Center(child: CircularProgressIndicator());
           }
 
-          // Fetch daily records belonging to that week
-          final dailyRecords = provider.milkRecords.where((r) {
-            final d = DateTime(r.date.year, r.date.month, r.date.day);
-            return (d.isAfter(bill.startDate.subtract(const Duration(seconds: 1))) &&
-                d.isBefore(bill.endDate.add(const Duration(days: 1))));
-          }).toList();
-
-          // Sort chronologically (Monday -> Sunday)
-          dailyRecords.sort((a, b) => a.date.compareTo(b.date));
+          // Use the permanently stored records from the bill
+          final dailyRecords = List<MilkRecord>.from(bill.dailyRecords);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -66,16 +59,13 @@ class BillDetailsScreen extends StatelessWidget {
 
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
-    final weekRange = AppDateUtils.formatWeekRangeDisplay(
-      AppDateUtils.formatDateToIso(bill.startDate),
-      AppDateUtils.formatDateToIso(bill.endDate),
-    );
+    final periodRange = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Week: $weekRange',
+          'Period: $periodRange',
           style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),

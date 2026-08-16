@@ -21,8 +21,9 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 3,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -41,9 +42,9 @@ class DatabaseService {
       )
     ''');
 
-    // Weekly Bills Table
+    // Billing Periods Table
     await db.execute('''
-      CREATE TABLE weekly_bills (
+      CREATE TABLE billing_periods (
         id TEXT PRIMARY KEY,
         start_date TEXT,
         end_date TEXT,
@@ -58,6 +59,8 @@ class DatabaseService {
         cow_amount REAL,
         buffalo_amount REAL,
         total_amount REAL,
+        daily_records TEXT,
+        status TEXT,
         created_at TEXT
       )
     ''');
@@ -82,10 +85,6 @@ class DatabaseService {
     await db.execute('''
       CREATE TABLE app_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        cow_rate REAL,
-        buffalo_rate REAL,
-        cow_gestation_days INTEGER,
-        buffalo_gestation_days INTEGER,
         theme_mode TEXT
       )
     ''');
@@ -93,11 +92,37 @@ class DatabaseService {
     // Insert Default Settings
     await db.insert('app_settings', {
       'id': 1,
-      'cow_rate': 42.0,
-      'buffalo_rate': 60.0,
-      'cow_gestation_days': 283,
-      'buffalo_gestation_days': 310,
       'theme_mode': 'system'
     });
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 3) {
+      // Create missing billing_periods table if it doesn't exist
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS billing_periods (
+          id TEXT PRIMARY KEY,
+          start_date TEXT,
+          end_date TEXT,
+          cow_day_quantity REAL,
+          cow_night_quantity REAL,
+          cow_quantity REAL,
+          buffalo_day_quantity REAL,
+          buffalo_night_quantity REAL,
+          buffalo_quantity REAL,
+          cow_rate REAL,
+          buffalo_rate REAL,
+          cow_amount REAL,
+          buffalo_amount REAL,
+          total_amount REAL,
+          daily_records TEXT,
+          status TEXT,
+          created_at TEXT
+        )
+      ''');
+      
+      // Drop legacy weekly_bills table if it exists
+      await db.execute('DROP TABLE IF EXISTS weekly_bills');
+    }
   }
 }

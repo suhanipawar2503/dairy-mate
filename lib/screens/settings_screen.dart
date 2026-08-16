@@ -1,92 +1,215 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:dairymate/providers/dairy_provider.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final provider = Provider.of<DairyProvider>(context);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Settings'),
+        title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          _buildSectionHeader('App Info'),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('About'),
-            onTap: () {
-              showAboutDialog(
-                context: context,
-                applicationName: 'DairyMate',
-                applicationVersion: '1.0.0',
+          // --- APP INFORMATION ---
+          _buildSectionHeader(context, 'App Information', Icons.info_outline),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colorScheme.outlineVariant),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('About'),
+                  subtitle: const Text('Learn more about DairyMate'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    showAboutDialog(
+                      context: context,
+                      applicationName: 'DairyMate',
+                      applicationVersion: '1.0.0',
+                      applicationIcon: Padding(
+                        padding: const EdgeInsets.all(8.0),
+                        child: Icon(Icons.pets, size: 48, color: colorScheme.primary),
+                      ),
+                      children: const [
+                        Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text(
+                            'Designed for dairy farmers to track daily milk production, '
+                            'billing periods, breeding cycles, and livestock records.',
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
+                const ListTile(
+                  leading: Icon(Icons.system_update),
+                  title: Text('Version'),
+                  subtitle: Text('1.0.0'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // --- APPEARANCE ---
+          _buildSectionHeader(context, 'Appearance', Icons.palette_outlined),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colorScheme.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Text('Designed for dairy farmers to track daily milk, billing cycles, breeding cycles, and livestock records.'),
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text('Theme Mode', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'system',
+                          label: Text('System'),
+                          icon: Icon(Icons.brightness_auto),
+                        ),
+                        ButtonSegment(
+                          value: 'light',
+                          label: Text('Light'),
+                          icon: Icon(Icons.light_mode),
+                        ),
+                        ButtonSegment(
+                          value: 'dark',
+                          label: Text('Dark'),
+                          icon: Icon(Icons.dark_mode),
+                        ),
+                      ],
+                      selected: {provider.settings.themeMode},
+                      onSelectionChanged: (Set<String> newSelection) {
+                        final newMode = newSelection.first;
+                        provider.updateSettings(
+                          provider.settings.copyWith(themeMode: newMode),
+                        );
+                      },
+                    ),
                   ),
                 ],
-              );
-            },
+              ),
+            ),
           ),
-          ListTile(
-            leading: const Icon(Icons.system_update),
-            title: const Text('Version'),
-            subtitle: const Text('1.0.0'),
+          const SizedBox(height: 24),
+
+          // --- DATA MANAGEMENT ---
+          _buildSectionHeader(context, 'Data Management', Icons.storage_outlined),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colorScheme.outlineVariant),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.delete_forever, color: Colors.red),
+              title: const Text('Reset Local Data', style: TextStyle(color: Colors.red)),
+              subtitle: const Text('Permanently delete all records'),
+              onTap: () => _confirmReset(context, provider),
+            ),
           ),
-          ListTile(
-            leading: const Icon(Icons.help_outline),
-            title: const Text('Help'),
-            onTap: () {
-              // TODO: Implement Help
-            },
+          const SizedBox(height: 24),
+
+          // --- SUPPORT ---
+          _buildSectionHeader(context, 'Support', Icons.support_agent_outlined),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: colorScheme.outlineVariant),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.help_outline),
+              title: const Text('Help & FAQs'),
+              subtitle: const Text('Guides and assistance'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Help center is currently under maintenance.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+            ),
           ),
-          _buildSectionHeader('Preferences'),
-          ListTile(
-            leading: const Icon(Icons.palette),
-            title: const Text('Theme'),
-            subtitle: const Text('System Default'),
-            onTap: () {
-              // TODO: Implement theme selection
-            },
-          ),
-          _buildSectionHeader('Data Management'),
-          ListTile(
-            leading: const Icon(Icons.delete_forever, color: Colors.red),
-            title: const Text('Reset Local Data'),
-            onTap: () => _confirmReset(context),
+          const SizedBox(height: 32),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(BuildContext context, String title, IconData icon) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
+          Text(
+            title.toUpperCase(),
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.2,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(
-        title,
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.grey),
-      ),
-    );
-  }
-
-  void _confirmReset(BuildContext context) {
+  void _confirmReset(BuildContext context, DairyProvider provider) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Reset Local Data?'),
-        content: const Text('This will permanently delete all milk records, breeding data, and bills. This action cannot be undone.'),
+        content: const Text(
+          'This will permanently delete all milk records, breeding data, and billing periods. '
+          'This action cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('CANCEL'),
           ),
           TextButton(
-            onPressed: () {
-              // TODO: Implement logic to clear database
+            onPressed: () async {
               Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Data reset initiated')));
+              await provider.resetAllData();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('All local data has been reset.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
             },
             style: TextButton.styleFrom(foregroundColor: Colors.red),
             child: const Text('RESET'),
