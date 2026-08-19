@@ -125,4 +125,15 @@ class DatabaseService {
       await db.execute('DROP TABLE IF EXISTS weekly_bills');
     }
   }
+
+  Future<void> clearAllTables() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('milk_records');
+      await txn.delete('breeding_records');
+      await txn.delete('billing_periods');
+      // We don't necessarily clear app_settings as they are global preferences, 
+      // but if needed, we could txn.update('app_settings', {'theme_mode': 'system'});
+    });
+  }
 }

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "322619602840",
+    "project_id": "dairymate-f2d2e",
+    "storage_bucket": "dairymate-f2d2e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:322619602840:android:c2ccdec7e537ab42b41ded",
+        "android_client_info": {
+          "package_name": "com.dairymate.dairymate"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2FfkVyBJMwaPbGykQ70DcQnngjgxNlf4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
@@ -8,6 +9,12 @@ import 'package:dairymate/repositories/dairy_repository.dart';
 
 class LocalDairyRepository implements DairyRepository {
   final DatabaseService _dbService = DatabaseService();
+
+  @override
+  Future<String?> getUserName() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('user_name');
+  }
 
   @override
   Future<List<MilkRecord>> getMilkRecords() async {
@@ -173,5 +180,12 @@ class LocalDairyRepository implements DairyRepository {
       await txn.delete('breeding_records');
       await txn.delete('billing_periods');
     });
+  }
+
+  @override
+  Future<void> clearLocalCache() async {
+    // For local SQLite, we could just clear tables, but this method
+    // is intended for Firebase persistence clearing.
+    // In local context, we'll just return as it's already "local only".
   }
 }

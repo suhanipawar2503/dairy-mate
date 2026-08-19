@@ -6,6 +6,7 @@ import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
+import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/widgets/dashboard_card.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -32,32 +33,51 @@ class HomeScreen extends StatelessWidget {
           todayRecord = null;
         }
 
-        // Hardcoded defaults for home screen estimations since permanent settings are removed
+        // Hardcoded defaults for estimation
         const defaultCowRate = 42.0;
         const defaultBuffaloRate = 60.0;
 
-        // Phase 6.9: Current Billing Period Summary (10-day period)
-        final period = CalculationService.getCurrentBillingPeriod();
-        final periodStart = period['startDate'] as DateTime;
-        final periodEnd = period['endDate'] as DateTime;
-        final periodNum = period['periodNumber'] as int;
-        final periodRangeDisplay = AppDateUtils.formatRangeDisplay(periodStart, periodEnd);
-        
-        final periodRecords = provider.milkRecords.where((r) {
-          final d = DateTime(r.date.year, r.date.month, r.date.day);
-          return (d.isAfter(periodStart.subtract(const Duration(seconds: 1))) &&
-                 d.isBefore(periodEnd.add(const Duration(days: 1))));
-        }).toList();
-        
-        final periodBill = CalculationService.calculatePeriodBill(
-          records: periodRecords,
-          startDate: periodStart,
-          endDate: periodEnd,
-          cowRate: defaultCowRate,
-          buffaloRate: defaultBuffaloRate,
-        );
-        final periodQtyTotal = periodBill.totalMilk;
-        final periodBillEstimate = periodBill.totalAmount;
+        // Current Billing Period Logic (Firebase-backed if bill exists)
+        final currentRange = CalculationService.getCurrentBillingPeriod();
+        final DateTime standardStart = currentRange['startDate'];
+        final DateTime standardEnd = currentRange['endDate'];
+        final periodNum = currentRange['periodNumber'] as int;
+
+        // Check for an existing saved bill (Draft or Final) for this period in Firebase
+        final existingBill = provider.weeklyBills.where((b) {
+          return !b.startDate.isBefore(standardStart) && !b.startDate.isAfter(standardEnd);
+        }).firstOrNull;
+
+        double periodQtyTotal;
+        double periodBillEstimate;
+        String rangeDisplay;
+        bool isDraft = false;
+
+        if (existingBill != null) {
+          // Use data from saved Firebase document
+          periodQtyTotal = existingBill.totalMilk;
+          periodBillEstimate = existingBill.totalAmount;
+          rangeDisplay = AppDateUtils.formatRangeDisplay(existingBill.startDate, existingBill.endDate);
+          isDraft = existingBill.status == BillStatus.draft;
+        } else {
+          // Calculate real-time estimate from milk records
+          final periodRecords = provider.milkRecords.where((r) {
+            final d = DateTime(r.date.year, r.date.month, r.date.day);
+            return (d.isAfter(standardStart.subtract(const Duration(seconds: 1))) &&
+                   d.isBefore(standardEnd.add(const Duration(days: 1))));
+          }).toList();
+          
+          final calculatedBill = CalculationService.calculatePeriodBill(
+            records: periodRecords,
+            startDate: standardStart,
+            endDate: standardEnd,
+            cowRate: defaultCowRate,
+            buffaloRate: defaultBuffaloRate,
+          );
+          periodQtyTotal = calculatedBill.totalMilk;
+          periodBillEstimate = calculatedBill.totalAmount;
+          rangeDisplay = AppDateUtils.formatRangeDisplay(calculatedBill.startDate, calculatedBill.endDate);
+        }
 
         // Monthly Summary
         final monthlyRecords = provider.milkRecords.where((r) =>
@@ -82,7 +102,7 @@ class HomeScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildHeader(context),
+                _buildHeader(context, provider.userName),
                 const SizedBox(height: 20),
                 _buildTodayMilkCard(context, todayRecord, provider),
                 const SizedBox(height: 16),
@@ -92,9 +112,10 @@ class HomeScreen extends StatelessWidget {
                     periodNum,
                     periodQtyTotal,
                     periodBillEstimate, 
-                    periodRangeDisplay,
+                    rangeDisplay,
                     monthlyQty['total']!, 
-                    monthlyAmountEstimate
+                    monthlyAmountEstimate,
+                    isDraft,
                 ),
                 const SizedBox(height: 16),
                 _buildUpcomingCalvingCard(context, provider, upcomingCalving),
@@ -108,13 +129,13 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, String? name) {
     final hour = DateTime.now().hour;
-    String greeting = "Good Evening 👋";
+    String greetingPrefix = "Good Evening,";
     if (hour >= 4 && hour < 12) {
-      greeting = "Good Morning 👋";
+      greetingPrefix = "Good Morning,";
     } else if (hour >= 12 && hour < 17) {
-      greeting = "Good Afternoon 👋";
+      greetingPrefix = "Good Afternoon,";
     }
 
     final todayDisplay = AppDateUtils.displayFormatWithDay.format(DateTime.now());
@@ -123,13 +144,13 @@ class HomeScreen extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          greeting,
+          "$greetingPrefix 👋",
           style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
         Text(
-          'DairyMate',
+          name ?? 'DairyMate',
           style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.bold,
                 color: Theme.of(context).colorScheme.primary,
@@ -285,7 +306,8 @@ class HomeScreen extends StatelessWidget {
       double periodBill, 
       String periodRange,
       double monthQty, 
-      double monthAmount
+      double monthAmount,
+      bool isDraft,
   ) {
     final theme = Theme.of(context);
     final monthName = DateFormat('MMMM yyyy').format(DateTime.now());
@@ -313,7 +335,15 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(periodRange, style: theme.textTheme.bodySmall?.copyWith(fontSize: 10, color: theme.colorScheme.outline)),
+                Row(
+                  children: [
+                    Text(periodRange, style: theme.textTheme.bodySmall?.copyWith(fontSize: 10, color: theme.colorScheme.outline)),
+                    if (isDraft) ...[
+                      const SizedBox(width: 4),
+                      Text("(DRAFT)", style: TextStyle(color: Colors.orange.shade800, fontSize: 8, fontWeight: FontWeight.bold)),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: 8),
                 Text("Milk Collected:", style: theme.textTheme.bodySmall),
                 Text(
@@ -322,7 +352,7 @@ class HomeScreen extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 6),
-                Text("Estimated Amt:", style: theme.textTheme.bodySmall),
+                Text(isDraft ? "Draft Amount:" : "Estimated Amt:", style: theme.textTheme.bodySmall),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(

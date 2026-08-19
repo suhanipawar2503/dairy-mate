@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
+import 'package:dairymate/repositories/local_dairy_repository.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/services/calculation_service.dart';
 
@@ -28,6 +28,9 @@ class DairyProvider extends ChangeNotifier {
   MainTab _currentTab = MainTab.home;
   MainTab get currentTab => _currentTab;
 
+  String? _userName;
+  String? get userName => _userName;
+
   List<MilkRecord> _milkRecords = [];
   List<MilkRecord> get milkRecords => _milkRecords;
 
@@ -50,9 +53,13 @@ class DairyProvider extends ChangeNotifier {
 
   Future<void> _init() async {
     await loadSettings();
-    await _seedSampleDataIfNeeded();
+    await loadUserName();
+    
+    // Refresh data from the primary repository (Firebase)
     await refreshAll();
+    
     // On app startup, generate any missing Final bills or finalize Drafts
+    // Only runs if milk records exist in the current primary repository
     await _checkAndGenerateMissedBills();
   }
 
@@ -79,6 +86,61 @@ class DairyProvider extends ChangeNotifier {
 
   void _setLoading(bool value) {
     _isLoading = value;
+    notifyListeners();
+  }
+
+  // --- SYNC / CACHING ---
+  
+  /// Loads all data from Firestore and saves it into the local SQLite cache.
+  /// If Firestore is empty, this will effectively clear the local SQLite cache.
+  Future<void> syncCloudToLocalCache() async {
+    // Caching only makes sense if we are currently using a Firebase repository
+    if (_repository is LocalDairyRepository) return;
+
+    _setLoading(true);
+    try {
+      // 1. Fetch all data from Cloud (Firestore)
+      final cloudMilk = await _repository.getMilkRecords();
+      final cloudBreeding = await _repository.getBreedingRecords();
+      final cloudBills = await _repository.getBillingPeriods();
+
+      // 2. Save into local SQLite cache
+      final localRepo = LocalDairyRepository();
+      
+      // Clear local tables first to ensure cache is a fresh mirror
+      await localRepo.deleteAllData();
+
+      // Only add data if cloud has any records
+      if (cloudMilk.isNotEmpty) {
+        for (var r in cloudMilk) {
+          await localRepo.addMilkRecord(r);
+        }
+      }
+
+      if (cloudBreeding.isNotEmpty) {
+        for (var r in cloudBreeding) {
+          await localRepo.addBreedingRecord(r);
+        }
+      }
+
+      if (cloudBills.isNotEmpty) {
+        for (var b in cloudBills) {
+          await localRepo.saveBillingPeriod(b);
+        }
+      }
+
+      // 3. Update internal state and refresh UI
+      await refreshAll();
+    } catch (e) {
+      debugPrint('Sync Error: $e');
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  // --- USER ---
+  Future<void> loadUserName() async {
+    _userName = await _repository.getUserName();
     notifyListeners();
   }
 
@@ -211,6 +273,16 @@ class DairyProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> resetLocalCache() async {
+    _setLoading(true);
+    try {
+      await _repository.clearLocalCache();
+      await refreshAll();
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   // --- AUTO-GENERATION ---
   Future<void> _checkAndGenerateMissedBills() async {
     if (_milkRecords.isEmpty) return;
@@ -230,7 +302,7 @@ class DairyProvider extends ChangeNotifier {
       final DateTime standardStart = period['startDate'];
       final DateTime standardEnd = period['endDate'];
 
-      // Only process periods that have fully completed
+      // Only finalize/generate bills for completed periods
       if (!standardEnd.isBefore(today)) break;
 
       // Duplicate Check: Look for an existing FINAL bill that belongs to this period
@@ -292,57 +364,5 @@ class DairyProvider extends ChangeNotifier {
     if (anyChanged) {
       await loadWeeklyBills();
     }
-  }
-
-  // --- SEEDING ---
-  Future<void> _seedSampleDataIfNeeded() async {
-    final milk = await _repository.getMilkRecords();
-    if (milk.isNotEmpty) return;
-
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final uuid = const Uuid();
-
-    // 7 Milk Records
-    for (int i = 0; i < 7; i++) {
-      final date = today.subtract(Duration(days: i));
-      await _repository.addMilkRecord(MilkRecord(
-        id: uuid.v4(),
-        date: date,
-        cowDay: 10.0 + i,
-        cowNight: 8.0 + i,
-        buffaloDay: 12.0 + i,
-        buffaloNight: 11.0 + i,
-      ));
-    }
-
-    // 3 Breeding Records
-    await _repository.addBreedingRecord(BreedingRecord(
-      id: uuid.v4(),
-      animalName: 'Lakshmi',
-      category: AnimalCategory.cow,
-      breedingDate: today.subtract(const Duration(days: 30)),
-      expectedCalvingDate: today.add(const Duration(days: 253)),
-      status: BreedingStatus.active,
-    ));
-
-    await _repository.addBreedingRecord(BreedingRecord(
-      id: uuid.v4(),
-      animalName: 'Gauri',
-      category: AnimalCategory.buffalo,
-      breedingDate: today.subtract(const Duration(days: 320)),
-      expectedCalvingDate: today.subtract(const Duration(days: 10)),
-      actualCalvingDate: today.subtract(const Duration(days: 5)),
-      status: BreedingStatus.calved,
-    ));
-
-    await _repository.addBreedingRecord(BreedingRecord(
-      id: uuid.v4(),
-      animalName: 'Shanti',
-      category: AnimalCategory.cow,
-      breedingDate: today.subtract(const Duration(days: 100)),
-      expectedCalvingDate: today.add(const Duration(days: 183)),
-      status: BreedingStatus.active,
-    ));
   }
 }

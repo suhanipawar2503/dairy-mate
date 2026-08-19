@@ -4,6 +4,9 @@ import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 
 abstract class DairyRepository {
+  // USER
+  Future<String?> getUserName();
+
   // MILK
   Future<List<MilkRecord>> getMilkRecords();
   Future<MilkRecord?> getMilkRecordByDate(DateTime date);
@@ -30,4 +33,5 @@ abstract class DairyRepository {
 
   // DATA MANAGEMENT
   Future<void> deleteAllData();
+  Future<void> clearLocalCache();
 }

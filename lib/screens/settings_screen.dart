@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/services/auth_service.dart';
 import 'package:dairymate/screens/auth/login_screen.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -49,8 +50,9 @@ class SettingsScreen extends StatelessWidget {
                         Padding(
                           padding: EdgeInsets.only(top: 10),
                           child: Text(
-                            'Designed for dairy farmers to track daily milk production, '
-                            'billing periods, breeding cycles, and livestock records.',
+                            'DairyMate is designed for dairy farmers to track daily milk production, '
+                            'manage billing periods, monitor breeding cycles, and maintain livestock records. '
+                            '\n\nBuilt with modern tools to ensure your farm data is always safe and accessible.',
                           ),
                         ),
                       ],
@@ -61,7 +63,8 @@ class SettingsScreen extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.system_update),
                   title: Text('Version'),
-                  subtitle: Text('1.0.0'),
+                  subtitle: Text('1.0.0 (Build 1)'),
+                  trailing: Text('Up to date', style: TextStyle(fontSize: 12, color: Colors.grey)),
                 ),
               ],
             ),
@@ -120,7 +123,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 24),
 
-          // --- ACCOUNT & SESSION ---
+          // --- ACCOUNT ---
           _buildSectionHeader(context, 'Account', Icons.person_outline),
           Card(
             elevation: 0,
@@ -131,7 +134,7 @@ class SettingsScreen extends StatelessWidget {
             child: ListTile(
               leading: const Icon(Icons.logout, color: Colors.orange),
               title: const Text('Logout'),
-              subtitle: const Text('Exit your current session'),
+              subtitle: const Text('Sign out from your account'),
               onTap: () => _confirmLogout(context, authService),
             ),
           ),
@@ -145,11 +148,22 @@ class SettingsScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: colorScheme.outlineVariant),
             ),
-            child: ListTile(
-              leading: const Icon(Icons.delete_forever, color: Colors.red),
-              title: const Text('Reset Local Data', style: TextStyle(color: Colors.red)),
-              subtitle: const Text('Permanently delete all records'),
-              onTap: () => _confirmReset(context, provider),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.refresh, color: Colors.blue),
+                  title: const Text('Reset Local Cache'),
+                  subtitle: const Text('Clears local temporary data and re-syncs'),
+                  onTap: () => _confirmResetCache(context, provider),
+                ),
+                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
+                ListTile(
+                  leading: const Icon(Icons.delete_forever, color: Colors.red),
+                  title: const Text('Reset All Data', style: TextStyle(color: Colors.red)),
+                  subtitle: const Text('Permanently delete all records from cloud'),
+                  onTap: () => _confirmReset(context, provider),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 24),
@@ -162,19 +176,23 @@ class SettingsScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: colorScheme.outlineVariant),
             ),
-            child: ListTile(
-              leading: const Icon(Icons.help_outline),
-              title: const Text('Help & FAQs'),
-              subtitle: const Text('Guides and assistance'),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Help center is currently under maintenance.'),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('Help & FAQs'),
+                  subtitle: const Text('Guides and assistance'),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: () => _launchUrl('https://example.com/help'),
+                ),
+                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
+                ListTile(
+                  leading: const Icon(Icons.mail_outline),
+                  title: const Text('Contact Us'),
+                  subtitle: const Text('support@dairymate.com'),
+                  onTap: () => _launchUrl('mailto:support@dairymate.com'),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 32),
@@ -202,6 +220,13 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _launchUrl(String url) async {
+    final Uri uri = Uri.parse(url);
+    if (!await launchUrl(uri)) {
+      throw Exception('Could not launch $url');
+    }
   }
 
   void _confirmLogout(BuildContext context, AuthService authService) {
@@ -233,13 +258,47 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  void _confirmResetCache(BuildContext context, DairyProvider provider) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Local Cache?'),
+        content: const Text(
+          'This will clear your local temporary files and force a re-sync with the server. '
+          'Your farm data will NOT be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await provider.resetLocalCache();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Local cache cleared and re-synced.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
+            },
+            child: const Text('RESET CACHE'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _confirmReset(BuildContext context, DairyProvider provider) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Reset Local Data?'),
+        title: const Text('Reset All Data?'),
         content: const Text(
-          'This will permanently delete all milk records, breeding data, and billing periods. '
+          'This will permanently delete all milk records, breeding data, and billing periods from the cloud. '
           'This action cannot be undone.',
         ),
         actions: [
@@ -254,7 +313,7 @@ class SettingsScreen extends StatelessWidget {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('All local data has been reset.'),
+                    content: Text('All cloud data has been reset.'),
                     behavior: SnackBarBehavior.floating,
                   ),
                 );

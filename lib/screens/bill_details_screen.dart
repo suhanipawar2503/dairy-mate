@@ -60,20 +60,51 @@ class BillDetailsScreen extends StatelessWidget {
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
     final periodRange = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate);
+    final isDraft = bill.status == BillStatus.draft;
 
-    return Column(
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Period: $periodRange',
-          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Period: $periodRange',
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Generated: ${DateFormat('dd MMM yyyy').format(bill.createdAt)}',
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          'Generated: ${DateFormat('dd MMM yyyy').format(bill.createdAt)}',
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline),
-        ),
+        _buildStatusBadge(isDraft),
       ],
+    );
+  }
+
+  Widget _buildStatusBadge(bool isDraft) {
+    final color = isDraft ? Colors.orange : Colors.green;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        isDraft ? 'DRAFT' : 'FINAL',
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.bold,
+          fontSize: 12,
+          letterSpacing: 1.1,
+        ),
+      ),
     );
   }
 
