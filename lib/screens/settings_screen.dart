@@ -13,212 +13,315 @@ class SettingsScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final provider = Provider.of<DairyProvider>(context);
-    final authService = AuthService();
+    final authService = Provider.of<AuthService>(context, listen: false);
 
     return Scaffold(
+      backgroundColor: colorScheme.surface,
       appBar: AppBar(
         title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         children: [
-          // --- APP INFORMATION ---
-          _buildSectionHeader(context, 'App Information', Icons.info_outline),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: const Text('About'),
-                  subtitle: const Text('Learn more about DairyMate'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    showAboutDialog(
-                      context: context,
-                      applicationName: 'DairyMate',
-                      applicationVersion: '1.0.0',
-                      applicationIcon: Padding(
-                        padding: const EdgeInsets.all(8.0),
-                        child: Icon(Icons.pets, size: 48, color: colorScheme.primary),
-                      ),
-                      children: const [
-                        Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: Text(
-                            'DairyMate is designed for dairy farmers to track daily milk production, '
-                            'manage billing periods, monitor breeding cycles, and maintain livestock records. '
-                            '\n\nBuilt with modern tools to ensure your farm data is always safe and accessible.',
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
-                const ListTile(
-                  leading: Icon(Icons.system_update),
-                  title: Text('Version'),
-                  subtitle: Text('1.0.0 (Build 1)'),
-                  trailing: Text('Up to date', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
+          // --- PROFILE HERO SECTION ---
+          FutureBuilder<Map<String, dynamic>?>(
+            future: authService.getUserData(),
+            builder: (context, snapshot) {
+              final userData = snapshot.data;
+              final name = userData?['name'] ?? 'User';
+              final email = userData?['email'] ?? 'email@example.com';
+              final initial = name.isNotEmpty ? name.substring(0, 1).toUpperCase() : 'U';
 
-          // --- APPEARANCE ---
-          _buildSectionHeader(context, 'Appearance', Icons.palette_outlined),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colorScheme.outlineVariant),
+              return Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [colorScheme.primaryContainer.withValues(alpha: 0.2), colorScheme.surfaceContainer],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: colorScheme.primary.withValues(alpha: 0.2)),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 36,
+                      backgroundColor: colorScheme.primary,
+                      child: Text(
+                        initial,
+                        style: TextStyle(
+                          color: colorScheme.onPrimary,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            email,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.outline,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 32),
+
+          // --- ACCOUNT SETTINGS ---
+          _buildSectionHeader(context, 'Account & Profile'),
+          const SizedBox(height: 12),
+          _buildSettingsGroup(context, [
+            _buildSettingsTile(
+              context,
+              icon: Icons.person_outline_rounded,
+              title: 'Edit Profile',
+              subtitle: 'Update name, phone, and village',
+              onTap: () => _showEditProfileDialog(context, authService, provider),
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8.0),
+            _buildSettingsTile(
+              context,
+              icon: Icons.lock_outline_rounded,
+              title: 'Security',
+              subtitle: 'Change your account password',
+              onTap: () => _showChangePasswordDialog(context, authService),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.logout_rounded,
+              title: 'Logout',
+              titleColor: Colors.orange,
+              onTap: () => _confirmLogout(context, authService),
+              showDivider: false,
+            ),
+          ]),
+
+          const SizedBox(height: 32),
+          // --- PREFERENCES ---
+          _buildSectionHeader(context, 'Preferences'),
+          const SizedBox(height: 12),
+          _buildSettingsGroup(context, [
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Text('Theme Mode', style: TextStyle(fontWeight: FontWeight.bold)),
+                  Row(
+                    children: [
+                      Icon(Icons.palette_outlined, size: 20, color: colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Theme Mode',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ],
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
                     child: SegmentedButton<String>(
                       segments: const [
                         ButtonSegment(
                           value: 'system',
                           label: Text('System'),
-                          icon: Icon(Icons.brightness_auto),
+                          icon: Icon(Icons.brightness_auto_rounded, size: 18),
                         ),
                         ButtonSegment(
                           value: 'light',
                           label: Text('Light'),
-                          icon: Icon(Icons.light_mode),
+                          icon: Icon(Icons.light_mode_rounded, size: 18),
                         ),
                         ButtonSegment(
                           value: 'dark',
                           label: Text('Dark'),
-                          icon: Icon(Icons.dark_mode),
+                          icon: Icon(Icons.dark_mode_rounded, size: 18),
                         ),
                       ],
                       selected: {provider.settings.themeMode},
                       onSelectionChanged: (Set<String> newSelection) {
-                        final newMode = newSelection.first;
                         provider.updateSettings(
-                          provider.settings.copyWith(themeMode: newMode),
+                          provider.settings.copyWith(themeMode: newSelection.first),
                         );
                       },
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 24),
+          ]),
 
-          // --- ACCOUNT ---
-          _buildSectionHeader(context, 'Account', Icons.person_outline),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            child: ListTile(
-              leading: const Icon(Icons.logout, color: Colors.orange),
-              title: const Text('Logout'),
-              subtitle: const Text('Sign out from your account'),
-              onTap: () => _confirmLogout(context, authService),
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // --- DATA MANAGEMENT ---
-          _buildSectionHeader(context, 'Data Management', Icons.storage_outlined),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.refresh, color: Colors.blue),
-                  title: const Text('Reset Local Cache'),
-                  subtitle: const Text('Clears local temporary data and re-syncs'),
-                  onTap: () => _confirmResetCache(context, provider),
-                ),
-                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
-                ListTile(
-                  leading: const Icon(Icons.delete_forever, color: Colors.red),
-                  title: const Text('Reset All Data', style: TextStyle(color: Colors.red)),
-                  subtitle: const Text('Permanently delete all records from cloud'),
-                  onTap: () => _confirmReset(context, provider),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // --- SUPPORT ---
-          _buildSectionHeader(context, 'Support', Icons.support_agent_outlined),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.help_outline),
-                  title: const Text('Help & FAQs'),
-                  subtitle: const Text('Guides and assistance'),
-                  trailing: const Icon(Icons.open_in_new),
-                  onTap: () => _launchUrl('https://example.com/help'),
-                ),
-                Divider(indent: 16, endIndent: 16, height: 1, color: colorScheme.outlineVariant),
-                ListTile(
-                  leading: const Icon(Icons.mail_outline),
-                  title: const Text('Contact Us'),
-                  subtitle: const Text('support@dairymate.com'),
-                  onTap: () => _launchUrl('mailto:support@dairymate.com'),
-                ),
-              ],
-            ),
-          ),
           const SizedBox(height: 32),
+          // --- DATA & STORAGE ---
+          _buildSectionHeader(context, 'Data & Cloud'),
+          const SizedBox(height: 12),
+          _buildSettingsGroup(context, [
+            _buildSettingsTile(
+              context,
+              icon: Icons.cloud_sync_rounded,
+              title: 'Sync Status',
+              subtitle: 'All data is backed up to cloud',
+              trailing: const Text('ACTIVE', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w900, fontSize: 10)),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.delete_sweep_rounded,
+              title: 'Reset All Data',
+              titleColor: Colors.red,
+              onTap: () => _confirmReset(context, provider),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.person_remove_rounded,
+              title: 'Delete Account',
+              titleColor: colorScheme.error,
+              onTap: () => _confirmDeleteAccount(context, authService),
+              showDivider: false,
+            ),
+          ]),
+
+          const SizedBox(height: 32),
+          // --- ABOUT & SUPPORT ---
+          _buildSectionHeader(context, 'Help & Information'),
+          const SizedBox(height: 12),
+          _buildSettingsGroup(context, [
+            _buildSettingsTile(
+              context,
+              icon: Icons.info_outline_rounded,
+              title: 'About DairyMate',
+              subtitle: 'Version 1.0.0 (Build 1)',
+              onTap: () => _showAppAboutDialog(context, colorScheme),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.help_outline_rounded,
+              title: 'Help Center',
+              onTap: () => _launchUrl('https://example.com/help'),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.mail_outline_rounded,
+              title: 'Contact Support',
+              subtitle: 'support@dairymate.com',
+              onTap: () => _launchUrl('mailto:support@dairymate.com'),
+              showDivider: false,
+            ),
+          ]),
+          const SizedBox(height: 60),
         ],
       ),
     );
   }
 
-  Widget _buildSectionHeader(BuildContext context, String title, IconData icon) {
+  Widget _buildSectionHeader(BuildContext context, String title) {
+    return Text(
+      title.toUpperCase(),
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        fontWeight: FontWeight.w900,
+        letterSpacing: 1.5,
+        color: Theme.of(context).colorScheme.outline,
+      ),
+    );
+  }
+
+  Widget _buildSettingsGroup(BuildContext context, List<Widget> children) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(children: children),
+    );
+  }
+
+  Widget _buildSettingsTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+    Color? titleColor,
+    bool showDivider = true,
+  }) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Text(
-            title.toUpperCase(),
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.primary,
+    final colorScheme = theme.colorScheme;
+    return Column(
+      children: [
+        ListTile(
+          onTap: onTap,
+          leading: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: (titleColor ?? colorScheme.primary).withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: titleColor ?? colorScheme.primary, size: 20),
+          ),
+          title: Text(
+            title,
+            style: TextStyle(
               fontWeight: FontWeight.bold,
-              letterSpacing: 1.2,
+              color: titleColor ?? colorScheme.onSurface,
             ),
           ),
-        ],
+          subtitle: subtitle != null
+              ? Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                )
+              : null,
+          trailing: trailing ?? const Icon(Icons.chevron_right_rounded, size: 20),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        ),
+        if (showDivider)
+          Divider(indent: 56, endIndent: 16, height: 1, color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+      ],
+    );
+  }
+
+  void _showAppAboutDialog(BuildContext context, ColorScheme colorScheme) {
+    showAboutDialog(
+      context: context,
+      applicationName: 'DairyMate',
+      applicationVersion: '1.0.0',
+      applicationIcon: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(Icons.pets_rounded, size: 40, color: colorScheme.primary),
       ),
+      children: const [
+        Padding(
+          padding: EdgeInsets.only(top: 16),
+          child: Text(
+            'The complete companion for modern dairy farm management. Track milk collection, manage billing cycles, and monitor animal health with ease.',
+          ),
+        ),
+      ],
     );
   }
 
@@ -229,100 +332,347 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  void _confirmLogout(BuildContext context, AuthService authService) {
+  void _showEditProfileDialog(BuildContext context, AuthService authService, DairyProvider provider) async {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final userData = await authService.getUserData();
+    if (userData == null) return;
+
+    final nameController = TextEditingController(text: userData['name']);
+    final phoneController = TextEditingController(text: userData['phone']);
+    final villageController = TextEditingController(text: userData['village']);
+
+    if (!context.mounted) return;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Logout?'),
-        content: const Text('Are you sure you want to logout from your account?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
+      builder: (ctx) => Dialog(
+        backgroundColor: colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: colorScheme.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+                      child: Icon(Icons.edit_rounded, color: colorScheme.primary, size: 24),
+                    ),
+                    const SizedBox(width: 16),
+                    Text('Edit Profile', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                _buildField(nameController, 'Full Name', Icons.person_outline_rounded, colorScheme),
+                const SizedBox(height: 16),
+                _buildField(phoneController, 'Phone Number', Icons.phone_android_rounded, colorScheme, keyboardType: TextInputType.phone),
+                const SizedBox(height: 16),
+                _buildField(villageController, 'Village', Icons.location_on_outlined, colorScheme),
+                const SizedBox(height: 32),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: OutlinedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                        child: const Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          await authService.updateUserProfile(
+                            name: nameController.text.trim(),
+                            phone: phoneController.text.trim(),
+                            village: villageController.text.trim(),
+                          );
+                          await provider.loadUserName();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: const Text('SAVE'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await authService.logout();
-              if (context.mounted) {
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const LoginScreen()),
-                  (route) => false,
-                );
-              }
-            },
-            child: const Text('LOGOUT'),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  void _confirmResetCache(BuildContext context, DairyProvider provider) {
+  Widget _buildField(TextEditingController controller, String label, IconData icon, ColorScheme colorScheme, {TextInputType? keyboardType}) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      style: const TextStyle(fontWeight: FontWeight.bold),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+        prefixIcon: Icon(icon, size: 20),
+        filled: true,
+        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+      ),
+    );
+  }
+
+  void _showChangePasswordDialog(BuildContext context, AuthService authService) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final currentPasswordController = TextEditingController();
+    final newPasswordController = TextEditingController();
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset Local Cache?'),
-        content: const Text(
-          'This will clear your local temporary files and force a re-sync with the server. '
-          'Your farm data will NOT be deleted.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await provider.resetLocalCache();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Local cache cleared and re-synced.'),
-                    behavior: SnackBarBehavior.floating,
+      builder: (ctx) => Dialog(
+        backgroundColor: colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.1), shape: BoxShape.circle),
+                    child: const Icon(Icons.lock_reset_rounded, color: Colors.orange, size: 24),
                   ),
-                );
-              }
-            },
-            child: const Text('RESET CACHE'),
+                  const SizedBox(width: 16),
+                  Text('Security', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+                ],
+              ),
+              const SizedBox(height: 24),
+              _buildField(currentPasswordController, 'Current Password', Icons.lock_open_rounded, colorScheme),
+              const SizedBox(height: 16),
+              _buildField(newPasswordController, 'New Password', Icons.lock_outline_rounded, colorScheme),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('CANCEL'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        try {
+                          await authService.reauthenticate(currentPasswordController.text);
+                          await authService.updatePassword(newPasswordController.text);
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Password updated'), behavior: SnackBarBehavior.floating),
+                            );
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Verification failed'), backgroundColor: colorScheme.error),
+                            );
+                          }
+                        }
+                      },
+                      child: const Text('UPDATE'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmLogout(BuildContext context, AuthService authService) {
+    final colorScheme = Theme.of(context).colorScheme;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.1), shape: BoxShape.circle),
+                child: const Icon(Icons.logout_rounded, color: Colors.orange, size: 32),
+              ),
+              const SizedBox(height: 20),
+              const Text('Logout?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+              const SizedBox(height: 12),
+              Text(
+                'Are you sure you want to sign out of your account?',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await authService.logout();
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const LoginScreen()),
+                            (route) => false,
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.orange, foregroundColor: Colors.white),
+                      child: const Text('LOGOUT'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
   void _confirmReset(BuildContext context, DairyProvider provider) {
+    final colorScheme = Theme.of(context).colorScheme;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset All Data?'),
-        content: const Text(
-          'This will permanently delete all milk records, breeding data, and billing periods from the cloud. '
-          'This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await provider.resetAllData();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('All cloud data has been reset.'),
-                    behavior: SnackBarBehavior.floating,
+      builder: (ctx) => Dialog(
+        backgroundColor: colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                child: Icon(Icons.delete_sweep_rounded, color: colorScheme.error, size: 32),
+              ),
+              const SizedBox(height: 20),
+              const Text('Reset Data?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+              const SizedBox(height: 12),
+              Text(
+                'This will permanently delete all farm records from the cloud. This cannot be undone.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                    ),
                   ),
-                );
-              }
-            },
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('RESET'),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await provider.resetAllData();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('All data has been reset'), behavior: SnackBarBehavior.floating),
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                      child: const Text('RESET ALL'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteAccount(BuildContext context, AuthService authService) {
+    final colorScheme = Theme.of(context).colorScheme;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                child: Icon(Icons.person_remove_rounded, color: colorScheme.error, size: 32),
+              ),
+              const SizedBox(height: 20),
+              const Text('Delete Account?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+              const SizedBox(height: 12),
+              Text(
+                'Your account and all farm data will be permanently removed. Irreversible action.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await authService.deleteAccount();
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const LoginScreen()),
+                            (route) => false,
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                      child: const Text('DELETE'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

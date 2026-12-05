@@ -8,6 +8,7 @@ import 'package:dairymate/theme/app_theme.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
 import 'package:dairymate/repositories/firebase_dairy_repository.dart';
+import 'package:dairymate/services/auth_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,8 +16,6 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // Enable Firestore offline persistence
-  // Automatic synchronization is handled by the Cloud Firestore SDK
   FirebaseFirestore.instance.settings = const Settings(
     persistenceEnabled: true,
     cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
@@ -26,14 +25,26 @@ void main() async {
 }
 
 class DairyMateApp extends StatelessWidget {
+  final AuthService? authService;
   final DairyRepository? repository;
   
-  const DairyMateApp({super.key, this.repository});
+  const DairyMateApp({
+    super.key,
+    this.authService,
+    this.repository,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (_) => DairyProvider(repository ?? FirebaseDairyRepository()),
+    return MultiProvider(
+      providers: [
+        Provider<AuthService>(
+          create: (_) => authService ?? AuthService(),
+        ),
+        ChangeNotifierProvider<DairyProvider>(
+          create: (_) => DairyProvider(repository ?? FirebaseDairyRepository()),
+        ),
+      ],
       child: Consumer<DairyProvider>(
         builder: (context, provider, child) {
           final themeModeStr = provider.settings.themeMode;

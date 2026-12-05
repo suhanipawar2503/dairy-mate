@@ -1,0 +1,188 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/billing_period.dart';
+import '../services/calculation_service.dart';
+import '../providers/dairy_provider.dart';
+import 'package:intl/intl.dart';
+import 'bill_details_screen.dart';
+
+class MonthlyBillingHistoryScreen extends StatelessWidget {
+  final List<BillingPeriod>? bills;
+  final String? monthYear;
+
+  const MonthlyBillingHistoryScreen({
+    super.key,
+    this.bills,
+    this.monthYear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    
+    final displayBills = bills ?? Provider.of<DairyProvider>(context)
+        .billingPeriods
+        .where((p) => p.status == BillStatus.finalized)
+        .toList();
+    
+    final displayTitle = monthYear ?? 'Billing History';
+
+    final sortedBills = List<BillingPeriod>.from(displayBills)
+      ..sort((a, b) => b.startDate.compareTo(a.startDate));
+
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: AppBar(
+        title: Text(displayTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
+      body: sortedBills.isEmpty
+          ? _buildEmptyState(context)
+          : ListView.builder(
+              itemCount: sortedBills.length,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              itemBuilder: (context, index) {
+                final bill = sortedBills[index];
+                final periodNum = CalculationService.getBillNumber(bill.startDate);
+                return _buildHistoryCard(context, bill, periodNum);
+              },
+            ),
+    );
+  }
+
+  Widget _buildHistoryCard(BuildContext context, BillingPeriod bill, int num) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final range = '${DateFormat('d MMM').format(bill.startDate)} - ${DateFormat('d MMM').format(bill.endDate)}';
+    final currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => Navigator.push(
+          context, 
+          MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: bill))
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primaryContainer.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'PERIOD #$num',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w900, 
+                        color: colorScheme.onPrimaryContainer,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          range,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w900,
+                            color: colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            _buildMiniMetric(context, '🐄', '${bill.cowQuantity.toStringAsFixed(1)}L'),
+                            const SizedBox(width: 12),
+                            _buildMiniMetric(context, '🐃', '${bill.buffaloQuantity.toStringAsFixed(1)}L'),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        'Total Amount',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.outline,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        currencyFormat.format(bill.totalAmount),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w900,
+                          color: Colors.green,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMiniMetric(BuildContext context, String emoji, String value) {
+    return Row(
+      children: [
+        Text(emoji, style: const TextStyle(fontSize: 14)),
+        const SizedBox(width: 4),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: Theme.of(context).colorScheme.outline,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.receipt_long_outlined, size: 80, color: theme.colorScheme.outline.withValues(alpha: 0.3)),
+          const SizedBox(height: 20),
+          Text(
+            'No billing history found',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.outline,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -8,29 +8,38 @@ import 'package:dairymate/repositories/dairy_repository.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 class FirebaseDairyRepository implements DairyRepository {
-  FirebaseFirestore get _db => FirebaseFirestore.instance;
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
+  /// Returns the current authenticated user's UID.
+  /// This is the primary security boundary for all Firestore queries.
   String get _uid => _auth.currentUser?.uid ?? '';
 
-  CollectionReference get _milkRef => 
-      _db.collection('users').doc(_uid).collection('milk_records');
+  /// Scopes all operations to the 'users/{uid}' document.
+  DocumentReference get _userDoc => _db.collection('users').doc(_uid);
 
-  CollectionReference get _breedingRef => 
-      _db.collection('users').doc(_uid).collection('breeding_records');
-
-  CollectionReference get _billingRef => 
-      _db.collection('users').doc(_uid).collection('billing_periods');
-
-  DocumentReference get _settingsRef => 
-      _db.collection('users').doc(_uid);
+  CollectionReference get _milkRef => _userDoc.collection('milk_records');
+  CollectionReference get _breedingRef => _userDoc.collection('breeding_records');
+  CollectionReference get _billingRef => _userDoc.collection('billing_periods');
+  DocumentReference get _settingsRef => _userDoc;
 
   @override
   Future<String?> getUserName() async {
     if (_uid.isEmpty) return null;
-    final doc = await _db.collection('users').doc(_uid).get();
+    final doc = await _settingsRef.get();
     if (!doc.exists) return null;
-    return doc.data()?['name'] as String?;
+    final data = doc.data() as Map<String, dynamic>?;
+    return data?['name'] as String?;
+  }
+
+  @override
+  Stream<String?> watchUserName() {
+    if (_uid.isEmpty) return Stream.value(null);
+    return _settingsRef.snapshots().map((doc) {
+      if (!doc.exists) return null;
+      final data = doc.data() as Map<String, dynamic>?;
+      return data?['name'] as String?;
+    });
   }
 
   // --- MILK ---
@@ -41,6 +50,13 @@ class FirebaseDairyRepository implements DairyRepository {
     return snapshot.docs
         .map((doc) => MilkRecord.fromMap(doc.data() as Map<String, dynamic>))
         .toList();
+  }
+
+  @override
+  Stream<List<MilkRecord>> watchMilkRecords() {
+    if (_uid.isEmpty) return Stream.value([]);
+    return _milkRef.orderBy('date', descending: true).snapshots().map((snapshot) =>
+        snapshot.docs.map((doc) => MilkRecord.fromMap(doc.data() as Map<String, dynamic>)).toList());
   }
 
   @override
@@ -61,7 +77,8 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> updateMilkRecord(MilkRecord record) async {
     if (_uid.isEmpty) return;
-    await _milkRef.doc(record.id).update(record.toMap());
+    // Use set with merge to ensure document is created if missing and updated if present.
+    await _milkRef.doc(record.id).set(record.toMap(), SetOptions(merge: true));
   }
 
   @override
@@ -79,12 +96,12 @@ class FirebaseDairyRepository implements DairyRepository {
     final snapshot = await _milkRef
         .where('date', isGreaterThanOrEqualTo: startStr)
         .where('date', isLessThanOrEqualTo: endStr)
+        .orderBy('date')
         .get();
         
     return snapshot.docs
         .map((doc) => MilkRecord.fromMap(doc.data() as Map<String, dynamic>))
-        .toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
+        .toList();
   }
 
   @override
@@ -93,7 +110,6 @@ class FirebaseDairyRepository implements DairyRepository {
     
     final batch = _db.batch();
 
-    // Helper to delete all documents in a collection
     Future<void> deleteCollection(CollectionReference ref) async {
       final snapshot = await ref.get();
       for (final doc in snapshot.docs) {
@@ -108,14 +124,6 @@ class FirebaseDairyRepository implements DairyRepository {
     await batch.commit();
   }
 
-  @override
-  Future<void> clearLocalCache() async {
-    // This clears the Firestore local persistence cache.
-    // It does not delete data from the server.
-    await _db.terminate();
-    await _db.clearPersistence();
-  }
-
   // --- BREEDING ---
   @override
   Future<List<BreedingRecord>> getBreedingRecords() async {
@@ -124,6 +132,13 @@ class FirebaseDairyRepository implements DairyRepository {
     return snapshot.docs
         .map((doc) => BreedingRecord.fromMap(doc.data() as Map<String, dynamic>))
         .toList();
+  }
+
+  @override
+  Stream<List<BreedingRecord>> watchBreedingRecords() {
+    if (_uid.isEmpty) return Stream.value([]);
+    return _breedingRef.orderBy('updated_at', descending: true).snapshots().map((snapshot) =>
+        snapshot.docs.map((doc) => BreedingRecord.fromMap(doc.data() as Map<String, dynamic>)).toList());
   }
 
   @override
@@ -144,6 +159,32 @@ class FirebaseDairyRepository implements DairyRepository {
     await _breedingRef.doc(id).delete();
   }
 
+  @override
+  Future<void> updateAnimal(String oldName, String newName, String category) async {
+    if (_uid.isEmpty) return;
+    final snapshot = await _breedingRef.where('animal_name', isEqualTo: oldName).get();
+    final batch = _db.batch();
+    for (var doc in snapshot.docs) {
+      batch.update(doc.reference, {
+        'animal_name': newName,
+        'category': category,
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+    }
+    await batch.commit();
+  }
+
+  @override
+  Future<void> deleteAnimal(String animalName) async {
+    if (_uid.isEmpty) return;
+    final snapshot = await _breedingRef.where('animal_name', isEqualTo: animalName).get();
+    final batch = _db.batch();
+    for (var doc in snapshot.docs) {
+      batch.delete(doc.reference);
+    }
+    await batch.commit();
+  }
+
   // --- BILLS ---
   @override
   Future<List<BillingPeriod>> getBillingPeriods() async {
@@ -152,6 +193,13 @@ class FirebaseDairyRepository implements DairyRepository {
     return snapshot.docs
         .map((doc) => BillingPeriod.fromMap(doc.data() as Map<String, dynamic>))
         .toList();
+  }
+
+  @override
+  Stream<List<BillingPeriod>> watchBillingPeriods() {
+    if (_uid.isEmpty) return Stream.value([]);
+    return _billingRef.orderBy('start_date', descending: true).snapshots().map((snapshot) =>
+        snapshot.docs.map((doc) => BillingPeriod.fromMap(doc.data() as Map<String, dynamic>)).toList());
   }
 
   @override
@@ -165,12 +213,21 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> saveBillingPeriod(BillingPeriod period) async {
     if (_uid.isEmpty) return;
+    // For set(), toMap() handles everything including status and totals.
     await _billingRef.doc(period.id).set(period.toMap());
+  }
+
+  @override
+  Future<void> updateBillingPeriodRates(BillingPeriod period) async {
+    if (_uid.isEmpty) return;
+    // Use set with merge to ensure document is created if missing and updated if present.
+    await _billingRef.doc(period.id).set(period.toMap(), SetOptions(merge: true));
   }
 
   @override
   Future<void> deleteBillingPeriod(String id) async {
     if (_uid.isEmpty) return;
+    // Permanently deletes the document from Firestore.
     await _billingRef.doc(id).delete();
   }
 
@@ -182,16 +239,21 @@ class FirebaseDairyRepository implements DairyRepository {
     if (!doc.exists || doc.data() == null) return AppSettings();
     
     final data = doc.data() as Map<String, dynamic>;
-    if (!data.containsKey('themeMode')) return AppSettings();
-    
-    return AppSettings.fromMap({'theme_mode': data['themeMode']});
+    return AppSettings.fromMap(data);
+  }
+
+  @override
+  Stream<AppSettings> watchSettings() {
+    if (_uid.isEmpty) return Stream.value(AppSettings());
+    return _settingsRef.snapshots().map((doc) {
+      if (!doc.exists || doc.data() == null) return AppSettings();
+      return AppSettings.fromMap(doc.data() as Map<String, dynamic>);
+    });
   }
 
   @override
   Future<void> updateSettings(AppSettings settings) async {
     if (_uid.isEmpty) return;
-    await _settingsRef.update({
-      'themeMode': settings.themeMode,
-    });
+    await _settingsRef.set(settings.toMap(), SetOptions(merge: true));
   }
 }

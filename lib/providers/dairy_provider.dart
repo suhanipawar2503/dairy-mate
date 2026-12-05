@@ -1,25 +1,30 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
-import 'package:dairymate/repositories/local_dairy_repository.dart';
-import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/services/calculation_service.dart';
+import 'package:dairymate/utils/date_utils.dart';
 
 enum MainTab { home, milk, bills, breeding }
-
 enum MilkFilter { today, thisPeriod, thisMonth, custom, all }
 
 class DairyProvider extends ChangeNotifier {
   final DairyRepository _repository;
 
+  StreamSubscription? _milkSub;
+  StreamSubscription? _billingPeriodsSub;
+  StreamSubscription? _breedingSub;
+  StreamSubscription? _settingsSub;
+  StreamSubscription? _userSub;
+
   DairyProvider(this._repository) {
     _init();
   }
 
-  bool _isLoading = false;
+  bool _isLoading = true;
   bool get isLoading => _isLoading;
 
   String? _error;
@@ -45,108 +50,322 @@ class DairyProvider extends ChangeNotifier {
   List<BreedingRecord> _breedingRecords = [];
   List<BreedingRecord> get breedingRecords => _breedingRecords;
 
-  List<BillingPeriod> _weeklyBills = [];
-  List<BillingPeriod> get weeklyBills => _weeklyBills;
+  List<BillingPeriod> _billingPeriods = [];
+  List<BillingPeriod> get billingPeriods => _billingPeriods;
 
   AppSettings _settings = AppSettings();
   AppSettings get settings => _settings;
 
-  Future<void> _init() async {
-    await loadSettings();
-    await loadUserName();
-    
-    // Refresh data from the primary repository (Firebase)
-    await refreshAll();
-    
-    // On app startup, generate any missing Final bills or finalize Drafts
-    // Only runs if milk records exist in the current primary repository
-    await _checkAndGenerateMissedBills();
+  bool _isSyncing = false;
+
+  void _setLoading(bool value) {
+    if (_isLoading == value) return;
+    _isLoading = value;
+    notifyListeners();
   }
 
-  void setTab(MainTab tab) {
-    _currentTab = tab;
+  void clearError() {
+    _error = null;
     notifyListeners();
   }
 
   Future<void> refreshAll() async {
     _setLoading(true);
+    _error = null;
+
+    await _cancelSubs();
+
     try {
-      await Future.wait([
-        loadMilkRecords(),
-        loadBreedingRecords(),
-        loadWeeklyBills(),
+      final results = await Future.wait([
+        _repository.getMilkRecords(),
+        _repository.getBillingPeriods(),
+        _repository.getBreedingRecords(),
+        _repository.getSettings(),
+        _repository.getUserName(),
       ]);
-      _error = null;
+
+      _milkRecords = results[0] as List<MilkRecord>;
+      _billingPeriods = results[1] as List<BillingPeriod>;
+      _breedingRecords = results[2] as List<BreedingRecord>;
+      _settings = results[3] as AppSettings;
+      _userName = results[4] as String?;
+
+      // Auto-finalize/sync any missing or out-of-sync historical billing cycles
+      await _syncHistoricalBills();
+
+      _setupListeners();
+      
+      _isLoading = false;
+      notifyListeners();
     } catch (e) {
       _error = e.toString();
-    } finally {
-      _setLoading(false);
+      _isLoading = false;
+      notifyListeners();
     }
   }
 
-  void _setLoading(bool value) {
-    _isLoading = value;
-    notifyListeners();
-  }
-
-  // --- SYNC / CACHING ---
-  
-  /// Loads all data from Firestore and saves it into the local SQLite cache.
-  /// If Firestore is empty, this will effectively clear the local SQLite cache.
-  Future<void> syncCloudToLocalCache() async {
-    // Caching only makes sense if we are currently using a Firebase repository
-    if (_repository is LocalDairyRepository) return;
-
-    _setLoading(true);
-    try {
-      // 1. Fetch all data from Cloud (Firestore)
-      final cloudMilk = await _repository.getMilkRecords();
-      final cloudBreeding = await _repository.getBreedingRecords();
-      final cloudBills = await _repository.getBillingPeriods();
-
-      // 2. Save into local SQLite cache
-      final localRepo = LocalDairyRepository();
-      
-      // Clear local tables first to ensure cache is a fresh mirror
-      await localRepo.deleteAllData();
-
-      // Only add data if cloud has any records
-      if (cloudMilk.isNotEmpty) {
-        for (var r in cloudMilk) {
-          await localRepo.addMilkRecord(r);
-        }
-      }
-
-      if (cloudBreeding.isNotEmpty) {
-        for (var r in cloudBreeding) {
-          await localRepo.addBreedingRecord(r);
-        }
-      }
-
-      if (cloudBills.isNotEmpty) {
-        for (var b in cloudBills) {
-          await localRepo.saveBillingPeriod(b);
-        }
-      }
-
-      // 3. Update internal state and refresh UI
-      await refreshAll();
-    } catch (e) {
-      debugPrint('Sync Error: $e');
-    } finally {
-      _setLoading(false);
-    }
-  }
-
-  // --- USER ---
   Future<void> loadUserName() async {
-    _userName = await _repository.getUserName();
-    notifyListeners();
+    try {
+      _userName = await _repository.getUserName();
+      notifyListeners();
+    } catch (e) {
+      _error = e.toString();
+    }
   }
 
-  // --- MILK ---
-  Future<void> loadMilkRecords() async {
-    _milkRecords = await _repository.getMilkRecords();
+  Future<void> backgroundRefresh() async {
+    try {
+      final results = await Future.wait([
+        _repository.getMilkRecords(),
+        _repository.getBillingPeriods(),
+        _repository.getBreedingRecords(),
+        _repository.getSettings(),
+        _repository.getUserName(),
+      ]);
+
+      _milkRecords = results[0] as List<MilkRecord>;
+      _billingPeriods = results[1] as List<BillingPeriod>;
+      _breedingRecords = results[2] as List<BreedingRecord>;
+      _settings = results[3] as AppSettings;
+      _userName = results[4] as String?;
+
+      notifyListeners();
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<void> _cancelSubs() async {
+    await _milkSub?.cancel();
+    await _billingPeriodsSub?.cancel();
+    await _breedingSub?.cancel();
+    await _settingsSub?.cancel();
+    await _userSub?.cancel();
+    _milkSub = null;
+    _billingPeriodsSub = null;
+    _breedingSub = null;
+    _settingsSub = null;
+    _userSub = null;
+  }
+
+  void _init() {
+    _isLoading = true;
+    _setupListeners();
+  }
+
+  void _setupListeners() {
+    _milkSub = _repository.watchMilkRecords().listen(
+      (records) {
+        _milkRecords = records;
+        notifyListeners();
+        _syncHistoricalBills();
+      },
+      onError: (e) {
+        _error = "Milk Records Error: $e";
+        notifyListeners();
+      },
+    );
+
+    _billingPeriodsSub = _repository.watchBillingPeriods().listen(
+      (periods) {
+        _billingPeriods = periods;
+        if (_isLoading) _isLoading = false;
+        notifyListeners();
+        _syncHistoricalBills();
+      },
+      onError: (e) {
+        _error = "Billing Error: $e";
+        notifyListeners();
+      },
+    );
+
+    _breedingSub = _repository.watchBreedingRecords().listen(
+      (records) {
+        _breedingRecords = records;
+        notifyListeners();
+      },
+      onError: (e) {
+        _error = "Breeding Error: $e";
+        notifyListeners();
+      },
+    );
+
+    _settingsSub = _repository.watchSettings().listen(
+      (settings) {
+        _settings = settings;
+        notifyListeners();
+      },
+      onError: (e) {
+        _error = "Settings Error: $e";
+        notifyListeners();
+      },
+    );
+
+    _userSub = _repository.watchUserName().listen(
+      (name) {
+        _userName = name;
+        notifyListeners();
+      },
+      onError: (e) {
+        _error = "User Profile Error: $e";
+        notifyListeners();
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _cancelSubs();
+    super.dispose();
+  }
+
+  /// Automatically identifies and finalizes missing historical billing cycles,
+  /// and synchronizes existing FINAL bills with potentially changed milk records.
+  Future<void> _syncHistoricalBills() async {
+    if (_isSyncing || (_milkRecords.isEmpty && _billingPeriods.isEmpty)) return;
+    _isSyncing = true;
+
+    try {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final currentPeriod = CalculationService.getBillingPeriodForDate(today);
+
+      // 1. Identify all periods that SHOULD have a finalized bill
+      final Set<String> historicalPeriodIds = {};
+      for (final record in _milkRecords) {
+        final period = CalculationService.getBillingPeriodForDate(record.date);
+        // Only finalize periods strictly before the current ongoing one
+        if (period.startDate.isBefore(currentPeriod.startDate)) {
+          historicalPeriodIds.add(period.stableId);
+        }
+      }
+      
+      // Also include any bills that are already finalized in Firestore
+      for (final bill in _billingPeriods) {
+        if (bill.status == BillStatus.finalized) {
+          historicalPeriodIds.add(bill.id);
+        }
+      }
+
+      final Map<String, BillingPeriod> existingBillsMap = {
+        for (var b in _billingPeriods) b.id: b
+      };
+
+      // 2. Sync loop: Create missing or Update out-of-sync bills
+      for (final periodId in historicalPeriodIds) {
+        final parts = periodId.split('_');
+        if (parts.length < 4) continue;
+        
+        final year = int.tryParse(parts[1]);
+        final month = int.tryParse(parts[2]);
+        final periodNum = int.tryParse(parts[3]);
+        
+        if (year == null || month == null || periodNum == null) continue;
+
+        final boundaries = CalculationService.getBillingPeriod(year, month, periodNum);
+        final periodRecords = _milkRecords.where((r) => boundaries.contains(r.date)).toList();
+
+        final existingBill = existingBillsMap[periodId];
+
+        if (existingBill == null) {
+          // Missing bill: Generate new FINAL bill
+          if (periodRecords.isNotEmpty) {
+            final finalizedBill = CalculationService.calculatePeriodBill(
+              records: periodRecords,
+              startDate: boundaries.startDate,
+              endDate: boundaries.endDate,
+              cowRate: latestCowRate,
+              buffaloRate: latestBuffaloRate,
+              status: BillStatus.finalized,
+              id: periodId,
+            );
+            await _repository.saveBillingPeriod(finalizedBill);
+          }
+        } else if (existingBill.status == BillStatus.finalized) {
+          // Existing bill: Synchronize quantities while preserving historical rates
+          final syncedBill = CalculationService.recalculateBillQuantities(existingBill, periodRecords);
+
+          // Deep comparison to avoid redundant Firestore writes
+          final bool hasChanged = (syncedBill.totalMilk - existingBill.totalMilk).abs() > 0.001 ||
+                                (syncedBill.totalAmount - existingBill.totalAmount).abs() > 0.001 ||
+                                syncedBill.dailyRecords.length != existingBill.dailyRecords.length;
+
+          if (hasChanged) {
+            await _repository.saveBillingPeriod(syncedBill);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("DairyProvider: Billing sync failed: $e");
+    } finally {
+      _isSyncing = false;
+    }
+  }
+
+  BillingPeriod? get currentPeriodDraft {
+    final boundaries = CalculationService.getDraftBoundaries();
+
+    final isAlreadyFinalized = _billingPeriods.any((b) =>
+        b.status == BillStatus.finalized &&
+        AppDateUtils.isSameDay(b.startDate, boundaries.startDate));
+    
+    if (isAlreadyFinalized) return null;
+
+    final periodRecords = _milkRecords.where((r) => boundaries.contains(r.date)).toList();
+
+    return CalculationService.calculatePeriodBill(
+      records: periodRecords,
+      startDate: boundaries.startDate,
+      endDate: boundaries.endDate,
+      cowRate: latestCowRate,
+      buffaloRate: latestBuffaloRate,
+      status: BillStatus.draft,
+    );
+  }
+
+  Map<String, dynamic> getMonthlyOverview(DateTime month) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isCurrent = month.year == now.year && month.month == now.month;
+
+    final monthRecords = _milkRecords.where((r) =>
+        r.date.year == month.year && r.date.month == month.month).toList();
+    
+    final effectiveRecords = isCurrent 
+        ? monthRecords.where((r) => !DateTime(r.date.year, r.date.month, r.date.day).isAfter(today)).toList()
+        : monthRecords;
+
+    final draft = isCurrent ? currentPeriodDraft : null;
+    
+    final summary = CalculationService.calculateMonthlySummary(
+      bills: _billingPeriods,
+      liveDraft: draft,
+      month: month,
+    );
+
+    final divisor = isCurrent ? now.day : CalculationService.getDaysInMonth(month.year, month.month);
+
+    return {
+      'totalMilk': summary.totalMilk,
+      'cowMilk': summary.cowMilk,
+      'buffaloMilk': summary.buffaloMilk,
+      'totalAmount': summary.totalAmount,
+      'cowAmount': summary.cowAmount,
+      'buffaloAmount': summary.buffaloAmount,
+      'avgDaily': CalculationService.calculateAverageDailyMilk(effectiveRecords, divisor),
+      'activeDays': monthRecords.length,
+      'draft': draft,
+      'records': monthRecords,
+    };
+  }
+
+  double get latestCowRate => _settings.defaultCowRate;
+  double get latestBuffaloRate => _settings.defaultBuffaloRate;
+
+  void setTab(MainTab tab) {
+    if (_currentTab == tab) return;
+    _currentTab = tab;
     notifyListeners();
   }
 
@@ -163,206 +382,86 @@ class DairyProvider extends ChangeNotifier {
 
     switch (_milkFilter) {
       case MilkFilter.today:
-        return _milkRecords.where((r) => 
-          r.date.year == today.year && 
-          r.date.month == today.month && 
-          r.date.day == today.day
-        ).toList();
+        return _milkRecords.where((r) => AppDateUtils.isSameDay(r.date, today)).toList();
       case MilkFilter.thisPeriod:
-        final period = AppDateUtils.getBillingPeriodForDate(now);
-        final start = period['startDate'] as DateTime;
-        final end = period['endDate'] as DateTime;
-        return _milkRecords.where((r) => 
-          r.date.isAfter(start.subtract(const Duration(seconds: 1))) && 
-          r.date.isBefore(end.add(const Duration(days: 1)))
-        ).toList();
+        final boundaries = CalculationService.getBillingPeriodForDate(today);
+        return _milkRecords.where((r) => boundaries.contains(r.date)).toList();
       case MilkFilter.thisMonth:
-        return _milkRecords.where((r) => 
-          r.date.year == today.year && 
-          r.date.month == today.month
-        ).toList();
+        return _milkRecords.where((r) => r.date.year == today.year && r.date.month == today.month).toList();
       case MilkFilter.custom:
         if (_customFilterStart == null || _customFilterEnd == null) return _milkRecords;
         return _milkRecords.where((r) => 
-          r.date.isAfter(_customFilterStart!.subtract(const Duration(seconds: 1))) && 
-          r.date.isBefore(_customFilterEnd!.add(const Duration(days: 1)))
+          !r.date.isBefore(_customFilterStart!) && !r.date.isAfter(_customFilterEnd!)
         ).toList();
       case MilkFilter.all:
         return _milkRecords;
     }
   }
 
-  Future<void> addMilkRecord(MilkRecord record) async {
-    await _repository.addMilkRecord(record);
-    await loadMilkRecords();
-    await _checkAndGenerateMissedBills();
-  }
-
-  Future<void> updateMilkRecord(MilkRecord record) async {
-    await _repository.updateMilkRecord(record);
-    await loadMilkRecords();
-    await _checkAndGenerateMissedBills();
-  }
-
-  Future<void> deleteMilkRecord(String id) async {
-    await _repository.deleteMilkRecord(id);
-    await loadMilkRecords();
-  }
-
   Future<MilkRecord?> getMilkRecordByDate(DateTime date) async {
     return await _repository.getMilkRecordByDate(date);
   }
 
-  // --- BREEDING ---
-  Future<void> loadBreedingRecords() async {
-    _breedingRecords = await _repository.getBreedingRecords();
-    notifyListeners();
+  Future<void> addMilkRecord(MilkRecord record) async {
+    await _repository.addMilkRecord(record);
+    // Let stream listeners handle the local update and synchronization
+  }
+
+  Future<void> updateMilkRecord(MilkRecord record) async {
+    await _repository.updateMilkRecord(record);
+    // Let stream listeners handle the local update and synchronization
+  }
+
+  Future<void> deleteMilkRecord(String id) async {
+    await _repository.deleteMilkRecord(id);
+    // Let stream listeners handle the local update and synchronization
   }
 
   Future<void> addBreedingRecord(BreedingRecord record) async {
     await _repository.addBreedingRecord(record);
-    await loadBreedingRecords();
   }
 
   Future<void> updateBreedingRecord(BreedingRecord record) async {
     await _repository.updateBreedingRecord(record);
-    await loadBreedingRecords();
   }
 
   Future<void> deleteBreedingRecord(String id) async {
     await _repository.deleteBreedingRecord(id);
-    await loadBreedingRecords();
   }
 
-  // --- BILLS ---
-  Future<void> loadWeeklyBills() async {
-    _weeklyBills = await _repository.getBillingPeriods();
-    notifyListeners();
+  Future<void> updateAnimal(String oldName, String newName, String category) async {
+    await _repository.updateAnimal(oldName, newName, category);
   }
 
-  Future<void> saveWeeklyBill(BillingPeriod period) async {
+  Future<void> deleteAnimal(String animalName) async {
+    await _repository.deleteAnimal(animalName);
+  }
+
+  Future<void> saveBillingPeriod(BillingPeriod period) async {
     await _repository.saveBillingPeriod(period);
-    await loadWeeklyBills();
   }
 
-  Future<void> deleteWeeklyBill(String id) async {
+  Future<void> updateBillingPeriodRates(BillingPeriod period) async {
+    await _repository.updateBillingPeriodRates(period);
+  }
+
+  Future<void> deleteBillingPeriod(String id) async {
     await _repository.deleteBillingPeriod(id);
-    await loadWeeklyBills();
-  }
-
-  // --- SETTINGS ---
-  Future<void> loadSettings() async {
-    _settings = await _repository.getSettings();
-    notifyListeners();
   }
 
   Future<void> updateSettings(AppSettings newSettings) async {
     await _repository.updateSettings(newSettings);
-    _settings = newSettings;
-    notifyListeners();
   }
 
-  // --- DATA MANAGEMENT ---
+  Future<void> updateDefaultRates(double cowRate, double buffaloRate) async {
+    final newSettings = _settings.copyWith(
+      defaultCowRate: cowRate,
+      defaultBuffaloRate: buffaloRate,
+    );
+    await _repository.updateSettings(newSettings);
+  }
+
   Future<void> resetAllData() async {
-    _setLoading(true);
-    try {
-      await _repository.deleteAllData();
-      await refreshAll();
-    } finally {
-      _setLoading(false);
-    }
-  }
-
-  Future<void> resetLocalCache() async {
-    _setLoading(true);
-    try {
-      await _repository.clearLocalCache();
-      await refreshAll();
-    } finally {
-      _setLoading(false);
-    }
-  }
-
-  // --- AUTO-GENERATION ---
-  Future<void> _checkAndGenerateMissedBills() async {
-    if (_milkRecords.isEmpty) return;
-
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    // Sort records to find the earliest starting point
-    final sortedRecords = List<MilkRecord>.from(_milkRecords)
-      ..sort((a, b) => a.date.compareTo(b.date));
-    
-    DateTime checkDate = sortedRecords.first.date;
-    bool anyChanged = false;
-
-    while (true) {
-      final period = CalculationService.getBillingPeriodForDate(checkDate);
-      final DateTime standardStart = period['startDate'];
-      final DateTime standardEnd = period['endDate'];
-
-      // Only finalize/generate bills for completed periods
-      if (!standardEnd.isBefore(today)) break;
-
-      // Duplicate Check: Look for an existing FINAL bill that belongs to this period
-      final finalizedExists = _weeklyBills.any((b) =>
-          b.status == BillStatus.finalized &&
-          !b.startDate.isBefore(standardStart) &&
-          !b.startDate.isAfter(standardEnd));
-
-      if (!finalizedExists) {
-        // Search for any existing DRAFT bill that belongs to this period
-        final existingDraft = _weeklyBills.where((b) =>
-          b.status == BillStatus.draft &&
-          !b.startDate.isBefore(standardStart) &&
-          !b.startDate.isAfter(standardEnd)
-        ).firstOrNull;
-
-        // Collect all milk records for this standard 10-day period
-        final periodRecords = _milkRecords.where((r) {
-          final d = DateTime(r.date.year, r.date.month, r.date.day);
-          return (d.isAfter(standardStart.subtract(const Duration(seconds: 1))) &&
-              d.isBefore(standardEnd.add(const Duration(days: 1))));
-        }).toList();
-
-        // Skip periods with no milk records
-        if (periodRecords.isNotEmpty) {
-          if (existingDraft != null) {
-            // Update DRAFT into FINAL bill and extend range
-            final updatedBill = CalculationService.calculatePeriodBill(
-              records: periodRecords,
-              startDate: standardStart,
-              endDate: standardEnd,
-              cowRate: existingDraft.cowRate,
-              buffaloRate: existingDraft.buffaloRate,
-              status: BillStatus.finalized,
-            ).copyWith(id: existingDraft.id);
-            
-            await _repository.saveBillingPeriod(updatedBill);
-            anyChanged = true;
-          } else {
-            // Generate missing Final bills for completed periods
-            final newBill = CalculationService.calculatePeriodBill(
-              records: periodRecords,
-              startDate: standardStart,
-              endDate: standardEnd,
-              cowRate: 42.0,
-              buffaloRate: 60.0,
-              status: BillStatus.finalized,
-            );
-            await _repository.saveBillingPeriod(newBill);
-            anyChanged = true;
-          }
-        }
-      }
-
-      // Move to the next potential billing period in the timeline
-      checkDate = standardEnd.add(const Duration(days: 1));
-    }
-
-    if (anyChanged) {
-      await loadWeeklyBills();
-    }
+    await _repository.deleteAllData();
   }
 }

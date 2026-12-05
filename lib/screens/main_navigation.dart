@@ -5,7 +5,6 @@ import 'package:dairymate/screens/home_screen.dart';
 import 'package:dairymate/screens/milk_screen.dart';
 import 'package:dairymate/screens/bills_screen.dart';
 import 'package:dairymate/screens/breeding_screen.dart';
-import 'package:dairymate/screens/settings_screen.dart';
 
 class MainNavigation extends StatelessWidget {
   const MainNavigation({super.key});
@@ -17,13 +16,6 @@ class MainNavigation extends StatelessWidget {
     BreedingScreen(),
   ];
 
-  final List<String> _titles = const [
-    'DairyMate',
-    'Milk Records',
-    'Billing Periods',
-    'Breeding Records',
-  ];
-
   @override
   Widget build(BuildContext context) {
     return Consumer<DairyProvider>(
@@ -31,48 +23,40 @@ class MainNavigation extends StatelessWidget {
         final currentIndex = provider.currentTab.index;
 
         return Scaffold(
-          appBar: AppBar(
-            title: Text(_titles[currentIndex]),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (context) => const SettingsScreen()),
-                  );
-                },
-              ),
-            ],
-          ),
           body: IndexedStack(
             index: currentIndex,
             children: _screens,
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: currentIndex,
+            elevation: 8,
             onDestinationSelected: (index) {
-              provider.setTab(MainTab.values[index]);
+              final newTab = MainTab.values[index];
+              provider.setTab(newTab);
+              
+              if (newTab == MainTab.home) {
+                provider.backgroundRefresh();
+              }
             },
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home),
+                selectedIcon: Icon(Icons.home_rounded),
                 label: 'Home',
               ),
               NavigationDestination(
                 icon: Icon(Icons.water_drop_outlined),
-                selectedIcon: Icon(Icons.water_drop),
+                selectedIcon: Icon(Icons.water_drop_rounded),
                 label: 'Milk',
               ),
               NavigationDestination(
                 icon: Icon(Icons.receipt_long_outlined),
-                selectedIcon: Icon(Icons.receipt_long),
+                selectedIcon: Icon(Icons.receipt_long_rounded),
                 label: 'Bills',
               ),
               NavigationDestination(
                 icon: Icon(Icons.pets_outlined),
-                selectedIcon: Icon(Icons.pets),
+                selectedIcon: Icon(Icons.pets_rounded),
                 label: 'Breeding',
               ),
             ],

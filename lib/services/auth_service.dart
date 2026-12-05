@@ -1,17 +1,74 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:dairymate/services/database_service.dart';
 
 class AuthService {
+  FirebaseAuth get auth => FirebaseAuth.instance;
+  FirebaseFirestore get db => FirebaseFirestore.instance;
 
-  FirebaseAuth get _auth => FirebaseAuth.instance;
-  FirebaseFirestore get _db => FirebaseFirestore.instance;
-  final DatabaseService _databaseService = DatabaseService();
+  Stream<User?> get authStateChanges => auth.authStateChanges();
 
-  static const String _keyIsRegistered = 'is_registered';
-  static const String _keyName = 'user_name';
-  static const String _keyLastUid = 'last_uid';
+  String? get currentUid => auth.currentUser?.uid;
+
+  Future<void> reauthenticate(String password) async {
+    User? user = auth.currentUser;
+    if (user != null && user.email != null) {
+      AuthCredential credential = EmailAuthProvider.credential(
+        email: user.email!,
+        password: password,
+      );
+      await user.reauthenticateWithCredential(credential);
+    }
+  }
+
+  Future<void> updatePassword(String newPassword) async {
+    User? user = auth.currentUser;
+    if (user != null) {
+      await user.updatePassword(newPassword);
+      await user.reload();
+    }
+  }
+
+  Future<void> updateEmail(String newEmail) async {
+    final user = auth.currentUser;
+    if (user != null) {
+      await user.verifyBeforeUpdateEmail(newEmail);
+      await db.collection('users').doc(user.uid).update({'email': newEmail});
+    }
+  }
+
+  Future<void> sendEmailVerification() async {
+    await auth.currentUser?.sendEmailVerification();
+  }
+
+  bool get isEmailVerified => auth.currentUser?.emailVerified ?? false;
+
+  Future<void> deleteAccount() async {
+    final user = auth.currentUser;
+    final uid = user?.uid;
+
+    if (user != null && uid != null) {
+      await db.collection('users').doc(uid).delete();
+      await user.delete();
+    }
+  }
+
+  Future<void> updateUserProfile({String? name, String? phone, String? village}) async {
+    final uid = currentUid;
+    if (uid == null) return;
+
+    final updates = <String, dynamic>{};
+    if (name != null) updates['name'] = name;
+    if (phone != null) updates['phone'] = phone;
+    if (village != null) updates['village'] = village;
+
+    if (updates.isNotEmpty) {
+      await db.collection('users').doc(uid).update(updates);
+    }
+  }
+
+  Future<void> resetPassword(String email) async {
+    await auth.sendPasswordResetEmail(email: email);
+  }
 
   Future<String?> register({
     required String name,
@@ -20,130 +77,80 @@ class AuthService {
     required String village,
     required String password,
   }) async {
+    User? user;
     try {
-      // 1. Create user in Firebase Auth
-      UserCredential result = await _auth.createUserWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-      User? user = result.user;
+      // 1. Attempt to create the Auth account
+      try {
+        final result = await auth.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+        user = result.user;
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'email-already-in-use') {
+          // Robust path: If account exists in Auth, try to sign in to see if profile is missing
+          final signinResult = await auth.signInWithEmailAndPassword(
+            email: email,
+            password: password,
+          );
+          user = signinResult.user;
+        } else {
+          rethrow;
+        }
+      }
 
       if (user != null) {
-        // Handle User Switch / Clear Local Data if necessary
-        await _handleUserSwitch(user.uid);
-
-        // 2. Store user profile in Firestore
-        await _db.collection('users').doc(user.uid).set({
-          'name': name,
-          'email': email,
-          'phone': phone,
-          'village': village,
-          'createdAt': FieldValue.serverTimestamp(),
-          'themeMode': 'system',
-          'isMigrated': true, 
-        });
-
-        // 3. Set local flags and name
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_keyIsRegistered, true);
-        await prefs.setString(_keyName, name);
-
+        // 2. Check and/or Create Firestore profile
+        final doc = await db.collection('users').doc(user.uid).get();
+        if (!doc.exists) {
+          await db.collection('users').doc(user.uid).set({
+            'name': name,
+            'email': email,
+            'phone': phone,
+            'village': village,
+            'createdAt': FieldValue.serverTimestamp(),
+            'themeMode': 'system',
+            'isMigrated': true,
+          });
+        }
         return user.uid;
       }
     } on FirebaseAuthException catch (e) {
-      String message;
-      switch (e.code) {
-        case 'email-already-in-use':
-          message = 'The email address is already in use.';
-          break;
-        case 'weak-password':
-          message = 'The password is too weak.';
-          break;
-        case 'invalid-email':
-          message = 'The email address is invalid.';
-          break;
-        case 'operation-not-allowed':
-          message = 'Email/password accounts are not enabled.';
-          break;
-        default:
-          message = 'An unknown error occurred during registration.';
-      }
-      throw message;
+      throw _handleAuthError(e);
     } catch (e) {
-      throw 'An error occurred. Please try again.';
+      throw e.toString();
     }
     return null;
   }
 
-  Future<bool> login(String email, String password) async {
+  Future<void> login(String email, String password) async {
     try {
-      final result = await _auth.signInWithEmailAndPassword(email: email, password: password);
-      final user = result.user;
-
-      if (user != null) {
-        // Handle User Switch / Clear Local Data if necessary
-        await _handleUserSwitch(user.uid);
-
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_keyIsRegistered, true);
-        
-        final doc = await _db.collection('users').doc(user.uid).get();
-        if (doc.exists) {
-          final data = doc.data()!;
-          final name = data['name'] as String?;
-          if (name != null) {
-            await prefs.setString(_keyName, name);
-          }
-        }
-      }
+      final result = await auth.signInWithEmailAndPassword(email: email, password: password);
+      if (result.user == null) throw 'Login failed: No user returned.';
       
-      return true;
+      // Check if Firestore profile exists
+      final doc = await db.collection('users').doc(result.user!.uid).get();
+      if (!doc.exists) {
+        throw 'Your account exists but your profile is missing. Please contact support.';
+      }
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthError(e);
     } catch (e) {
-      return false;
+      throw e.toString();
     }
-  }
-
-  /// Compares the current UID with the last logged-in UID.
-  /// If different, clears local SQLite tables to ensure data isolation.
-  Future<void> _handleUserSwitch(String currentUid) async {
-    final prefs = await SharedPreferences.getInstance();
-    final String? lastUid = prefs.getString(_keyLastUid);
-
-    if (lastUid != null && lastUid != currentUid) {
-      // Different user logged in - Clear local SQLite data
-      await _databaseService.clearAllTables();
-    }
-
-    // Update last_uid in preferences
-    await prefs.setString(_keyLastUid, currentUid);
   }
 
   Future<void> logout() async {
-    // 1. Clear local SQLite cache tables
-    await _databaseService.clearAllTables();
-    
-    // 2. Sign out from Firebase Auth
-    await _auth.signOut();
+    await auth.signOut();
   }
 
-  Future<bool> isRegistered() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyIsRegistered) ?? false;
-  }
-
-  Future<bool> isLoggedIn() async {
-    try {
-      return _auth.currentUser != null;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> isLoggedIn() async => auth.currentUser != null;
 
   Future<bool> hasBeenMigrated() async {
     try {
-      User? user = _auth.currentUser;
+      User? user = auth.currentUser;
       if (user != null) {
-        DocumentSnapshot doc = await _db.collection('users').doc(user.uid).get();
+        DocumentSnapshot doc = await db.collection('users').doc(user.uid).get();
         if (doc.exists) {
           return (doc.data() as Map<String, dynamic>)['isMigrated'] ?? false;
         }
@@ -154,29 +161,34 @@ class AuthService {
 
   Future<void> markMigrationComplete() async {
     try {
-      User? user = _auth.currentUser;
+      User? user = auth.currentUser;
       if (user != null) {
-        await _db.collection('users').doc(user.uid).update({'isMigrated': true});
+        await db.collection('users').doc(user.uid).update({'isMigrated': true});
       }
     } catch (_) {}
-  }
-
-  String? get currentUid {
-    try {
-      return _auth.currentUser?.uid;
-    } catch (_) {
-      return null;
-    }
   }
 
   Future<Map<String, dynamic>?> getUserData() async {
     try {
-      User? user = _auth.currentUser;
+      User? user = auth.currentUser;
       if (user != null) {
-        DocumentSnapshot doc = await _db.collection('users').doc(user.uid).get();
+        DocumentSnapshot doc = await db.collection('users').doc(user.uid).get();
         return doc.data() as Map<String, dynamic>?;
       }
     } catch (_) {}
     return null;
+  }
+
+  String _handleAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'email-already-in-use': return 'This email is already registered. Try logging in.';
+      case 'weak-password': return 'Password is too weak. Minimum 6 characters.';
+      case 'invalid-email': return 'The email address is not valid.';
+      case 'user-not-found': return 'No account found with this email.';
+      case 'wrong-password': return 'Incorrect password.';
+      case 'network-request-failed': 
+        return 'Network error. IMPORTANT: Ensure your device Date & Time are set to "Automatic" (2024).';
+      default: return e.message ?? 'An unknown error occurred.';
+    }
   }
 }

@@ -8,6 +8,8 @@ import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/widgets/dashboard_card.dart';
 import 'package:dairymate/screens/bill_details_screen.dart';
+import 'package:dairymate/widgets/generate_bill_dialog.dart';
+import 'package:dairymate/screens/monthly_billing_history_screen.dart';
 
 class BillsScreen extends StatefulWidget {
   const BillsScreen({super.key});
@@ -26,7 +28,6 @@ class _BillsScreenState extends State<BillsScreen> {
   BillFilter _activeFilter = BillFilter.thisMonth;
   BillSort _activeSort = BillSort.newest;
   DateTimeRange? _customRange;
-  bool _isGenerating = false;
 
   void _previousMonth() {
     setState(() {
@@ -46,47 +47,69 @@ class _BillsScreenState extends State<BillsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final now = DateTime.now();
 
     return Consumer<DairyProvider>(
       builder: (context, provider, child) {
-        final monthRecords = provider.milkRecords.where((r) =>
-            r.date.year == _selectedMonth.year &&
-            r.date.month == _selectedMonth.month).toList();
+        final overview = provider.getMonthlyOverview(_selectedMonth);
+        final monthRecords = overview['records'] as List<MilkRecord>;
+        
+        final double avgDaily = (overview['avgDaily'] as num).toDouble();
+        final int activeDays = overview['activeDays'] as int;
 
-        final monthlyQty = CalculationService.calculateQuantities(monthRecords);
-        final totalMilk = monthlyQty['total'] ?? 0.0;
-        
-        // Use hardcoded defaults for summary estimation since permanent rates are removed
-        const defaultCowRate = 42.0;
-        const defaultBuffaloRate = 60.0;
-        
-        final monthlyAmount = (monthlyQty['cowTotal'] ?? 0.0) * defaultCowRate +
-            (monthlyQty['buffaloTotal'] ?? 0.0) * defaultBuffaloRate;
-            
-        final avgDaily = CalculationService.calculateAverageDailyMilk(monthRecords);
-        
-        MilkRecord? highestDay;
-        if (monthRecords.isNotEmpty) {
-          highestDay = monthRecords.reduce((a, b) => a.totalMilk > b.totalMilk ? a : b);
+        // Correctly calculate peakRecord from monthRecords
+        final MilkRecord? peakRecord = monthRecords.isEmpty 
+            ? null 
+            : monthRecords.reduce((a, b) => a.totalMilk > b.totalMilk ? a : b);
+
+        final double monthlyCowMilk = (overview['cowMilk'] as num).toDouble();
+        final double monthlyBuffaloMilk = (overview['buffaloMilk'] as num).toDouble();
+        final double displayMilk = (overview['totalMilk'] as num).toDouble();
+
+        final bool isViewingCurrentMonth = _selectedMonth.year == now.year && _selectedMonth.month == now.month;
+
+        String? progressDisplay;
+        if (isViewingCurrentMonth) {
+          final currentPeriod = CalculationService.getBillingPeriodForDate(now);
+          final elapsed = CalculationService.getDraftBoundaries().daysCount;
+          progressDisplay = '$elapsed / ${currentPeriod.daysCount}d';
         }
 
-        final currentPeriod = CalculationService.getCurrentBillingPeriod();
-        final periodStart = currentPeriod['startDate'] as DateTime;
-        final periodEnd = currentPeriod['endDate'] as DateTime;
+        // Correctly calculate cowAmount and buffaloAmount using records and appropriate rates
+        double cowAmount = 0.0;
+        double buffaloAmount = 0.0;
 
-        final currentPeriodRecords = provider.milkRecords.where((r) {
-          final d = DateTime(r.date.year, r.date.month, r.date.day);
-          return (d.isAfter(periodStart.subtract(const Duration(seconds: 1))) &&
-              d.isBefore(periodEnd.add(const Duration(days: 1))));
-        }).toList();
+        for (final record in monthRecords) {
+          final finalizedBill = provider.billingPeriods.firstWhere(
+            (b) => b.status == BillStatus.finalized && 
+                   CalculationService.getBillingPeriodForDate(record.date).startDate == b.startDate,
+            orElse: () => BillingPeriod(
+              id: '', 
+              startDate: DateTime.now(), 
+              endDate: DateTime.now(), 
+              cowDayQuantity: 0, cowNightQuantity: 0, cowQuantity: 0, 
+              buffaloDayQuantity: 0, buffaloNightQuantity: 0, buffaloQuantity: 0, 
+              cowRate: provider.settings.defaultCowRate, 
+              buffaloRate: provider.settings.defaultBuffaloRate, 
+              cowAmount: 0, buffaloAmount: 0, totalAmount: 0
+            ),
+          );
+          
+          final cRate = finalizedBill.id.isEmpty ? provider.settings.defaultCowRate : finalizedBill.cowRate;
+          final bRate = finalizedBill.id.isEmpty ? provider.settings.defaultBuffaloRate : finalizedBill.buffaloRate;
+          
+          cowAmount += record.cowTotal * cRate;
+          buffaloAmount += record.buffaloTotal * bRate;
+        }
 
-        final periodQty = CalculationService.calculateQuantities(currentPeriodRecords);
-        final periodTotalMilk = periodQty['total'] ?? 0.0;
-        final periodEstimatedAmount = (periodQty['cowTotal'] ?? 0.0) * defaultCowRate +
-            (periodQty['buffaloTotal'] ?? 0.0) * defaultBuffaloRate;
+        final double displayAmount = cowAmount + buffaloAmount;
 
-        List<BillingPeriod> filteredPeriods = provider.weeklyBills.where((period) {
-          final now = DateTime.now();
+        final double cowRate = monthlyCowMilk > 0 ? cowAmount / monthlyCowMilk : provider.settings.defaultCowRate;
+        final double buffaloRate = monthlyBuffaloMilk > 0 ? buffaloAmount / monthlyBuffaloMilk : provider.settings.defaultBuffaloRate;
+
+        List<BillingPeriod> filteredBills = provider.billingPeriods.where((period) {
+          if (period.status != BillStatus.finalized) return false;
+
           bool matchesFilter = true;
           switch (_activeFilter) {
             case BillFilter.thisMonth:
@@ -104,8 +127,7 @@ class _BillsScreenState extends State<BillsScreen> {
               break;
             case BillFilter.custom:
               if (_customRange != null) {
-                matchesFilter = (period.startDate.isAfter(_customRange!.start.subtract(const Duration(seconds: 1))) &&
-                                period.startDate.isBefore(_customRange!.end.add(const Duration(days: 1))));
+                matchesFilter = !period.startDate.isBefore(_customRange!.start) && !period.startDate.isAfter(_customRange!.end);
               } else {
                 matchesFilter = period.startDate.year == _selectedMonth.year && period.startDate.month == _selectedMonth.month;
               }
@@ -124,174 +146,436 @@ class _BillsScreenState extends State<BillsScreen> {
         }).toList();
 
         switch (_activeSort) {
-          case BillSort.newest: filteredPeriods.sort((a, b) => b.startDate.compareTo(a.startDate)); break;
-          case BillSort.oldest: filteredPeriods.sort((a, b) => a.startDate.compareTo(b.startDate)); break;
-          case BillSort.highestAmount: filteredPeriods.sort((a, b) => b.totalAmount.compareTo(a.totalAmount)); break;
-          case BillSort.lowestAmount: filteredPeriods.sort((a, b) => a.totalAmount.compareTo(b.totalAmount)); break;
+          case BillSort.newest: filteredBills.sort((a, b) => b.startDate.compareTo(a.startDate)); break;
+          case BillSort.oldest: filteredBills.sort((a, b) => a.startDate.compareTo(b.startDate)); break;
+          case BillSort.highestAmount: filteredBills.sort((a, b) => b.totalAmount.compareTo(a.totalAmount)); break;
+          case BillSort.lowestAmount: filteredBills.sort((a, b) => a.totalAmount.compareTo(b.totalAmount)); break;
         }
 
         return Scaffold(
-          body: Stack(
-            children: [
-              RefreshIndicator(
-                onRefresh: () => provider.refreshAll(),
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: [
-                    _buildMonthSelector(context),
-                    const SizedBox(height: 20),
-                    
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 400),
-                      transitionBuilder: (Widget child, Animation<double> animation) {
-                        return FadeTransition(opacity: animation, child: child);
-                      },
-                      child: monthRecords.isEmpty
-                        ? _buildEmptyState(context, "No milk records for this month.", Icons.calendar_today_outlined)
-                        : Column(
-                            key: ValueKey('summary_${_selectedMonth.year}_${_selectedMonth.month}'),
-                            children: [
-                              _buildMonthlySummaryCard(context, totalMilk, monthlyAmount, avgDaily, monthRecords.length, highestDay),
-                              const SizedBox(height: 16),
-                              _buildAnimalBreakdownRow(context, monthlyQty),
-                              const SizedBox(height: 24),
-                            ],
-                          ),
-                    ),
+          backgroundColor: colorScheme.surface,
+          appBar: AppBar(
+            title: const Text('Billing Cycles', style: TextStyle(fontWeight: FontWeight.bold)),
+            centerTitle: true,
+          ),
+          body: RefreshIndicator(
+            onRefresh: () => provider.refreshAll(),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              children: [
+                _buildMonthSelector(context),
+                const SizedBox(height: 24),
 
-                    _buildSectionTitle(context, 'Billing Period Summary'),
-                    const SizedBox(height: 12),
-                    _buildPeriodSummaryCard(context, periodTotalMilk, periodEstimatedAmount, defaultCowRate, defaultBuffaloRate),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider, tillToday: true),
-                        icon: const Icon(Icons.history_edu),
-                        label: const Text('GENERATE TILL TODAY (DRAFT)'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: colorScheme.primary,
-                          side: BorderSide(color: colorScheme.primary),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  child: (displayMilk == 0 && monthRecords.isEmpty)
+                      ? _buildEmptyState(context, "No records for this month.", Icons.calendar_today_outlined)
+                      : Column(
+                          key: ValueKey('summary_${_selectedMonth.year}_${_selectedMonth.month}'),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildSectionHeader(
+                              context, 
+                              isViewingCurrentMonth ? 'Monthly Live Estimate' : 'Monthly Summary',
+                              status: isViewingCurrentMonth ? 'LIVE' : 'FINAL',
+                              statusColor: isViewingCurrentMonth ? colorScheme.primary : Colors.green,
+                            ),
+                            const SizedBox(height: 12),
+                            _buildMainOverview(context, displayMilk, displayAmount, isViewingCurrentMonth),
+                            const SizedBox(height: 24),
+                            
+                            _buildSectionHeader(context, 'Animal Breakdown'),
+                            const SizedBox(height: 12),
+                            _buildAnimalGrid(context, monthlyCowMilk, monthlyBuffaloMilk, cowAmount, buffaloAmount, cowRate, buffaloRate),
+                            const SizedBox(height: 24),
+
+                            _buildSectionHeader(context, 'Performance Metrics'),
+                            const SizedBox(height: 12),
+                            _buildMetricsGrid(context, avgDaily, activeDays, progressDisplay, peakRecord),
+                          ],
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 32),
-
-                    _buildSectionTitle(context, 'Billing Period History'),
-                    const SizedBox(height: 12),
-                    _buildSearchAndSortBar(colorScheme),
-                    const SizedBox(height: 12),
-                    _buildFilterChips(colorScheme),
-                    const SizedBox(height: 16),
-                    
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 400),
-                      transitionBuilder: (Widget child, Animation<double> animation) {
-                        return FadeTransition(opacity: animation, child: child);
-                      },
-                      child: filteredPeriods.isEmpty
-                        ? _buildEmptyState(context, "No billing periods found.", Icons.receipt_long_outlined, isHistory: true)
-                        : Column(
-                            key: ValueKey('history_${filteredPeriods.length}_$_searchQuery$_activeFilter'),
-                            children: filteredPeriods.asMap().entries.map((entry) {
-                              final period = entry.value;
-                              
-                              final pInfo = CalculationService.getBillingPeriodForDate(period.startDate);
-                              final periodNum = pInfo['periodNumber'] as int;
-                              
-                              return _buildBillCard(context, period, provider, periodNum);
-                            }).toList(),
-                          ),
-                    ),
-                    const SizedBox(height: 80),
-                  ],
                 ),
-              ),
-              if (_isGenerating)
-                Positioned.fill(
-                  child: Container(
-                    color: Colors.black54,
-                    child: Center(
-                      child: Card(
-                        elevation: 8,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 24.0),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const CircularProgressIndicator(),
-                              const SizedBox(height: 20),
-                              Text(
-                                "Generating Billing Period...",
-                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+
+                const SizedBox(height: 32),
+                _buildSectionHeader(context, 'Rate Management'),
+                const SizedBox(height: 12),
+                _buildRateManagementCard(context, provider),
+                
+                const SizedBox(height: 40),
+                _buildSectionHeader(
+                  context, 
+                  'Billing History',
+                  trailing: TextButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const MonthlyBillingHistoryScreen()),
                     ),
+                    icon: const Icon(Icons.history, size: 16),
+                    label: const Text('View All'),
                   ),
                 ),
-            ],
-          ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _isGenerating ? null : () => _handleGenerateBill(context, provider),
-            icon: const Icon(Icons.add_chart),
-            label: const Text('Generate Billing Period'),
+                const SizedBox(height: 8),
+                _buildHistoryControls(colorScheme),
+                const SizedBox(height: 12),
+                _buildFilterChips(colorScheme),
+                const SizedBox(height: 16),
+
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  child: filteredBills.isEmpty
+                      ? _buildEmptyState(context, "No finalized bills found.", Icons.receipt_long_outlined, isHistory: true)
+                      : Column(
+                          key: ValueKey('history_${filteredBills.length}_$_searchQuery$_activeFilter'),
+                          children: filteredBills.map((period) {
+                            final periodNum = CalculationService.getBillNumber(period.startDate);
+                            return _buildBillHistoryCard(context, period, periodNum);
+                          }).toList(),
+                        ),
+                ),
+                const SizedBox(height: 100),
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildMonthSelector(BuildContext context) {
+  Widget _buildSectionHeader(BuildContext context, String title, {String? status, Color? statusColor, Widget? trailing}) {
     final theme = Theme.of(context);
-    final monthDisplay = DateFormat('MMMM yyyy').format(_selectedMonth);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        IconButton(
-          onPressed: _previousMonth,
-          icon: const Icon(Icons.chevron_left),
-          tooltip: 'Previous Month',
-          style: IconButton.styleFrom(backgroundColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3)),
+        Row(
+          children: [
+            Text(
+              title.toUpperCase(),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.2,
+                color: theme.colorScheme.outline,
+              ),
+            ),
+            if (status != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (statusColor ?? Colors.blue).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: (statusColor ?? Colors.blue).withValues(alpha: 0.3)),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    color: statusColor ?? Colors.blue,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
-        Text(monthDisplay, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-        IconButton(
-          onPressed: _nextMonth,
-          icon: const Icon(Icons.chevron_right),
-          tooltip: 'Next Month',
-          style: IconButton.styleFrom(backgroundColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3)),
+        ?trailing,
+      ],
+    );
+  }
+
+  Widget _buildMonthSelector(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final monthDisplay = DateFormat('MMMM yyyy').format(_selectedMonth);
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton.filledTonal(
+            onPressed: _previousMonth,
+            icon: const Icon(Icons.chevron_left_rounded, size: 20),
+            style: IconButton.styleFrom(backgroundColor: colorScheme.surface),
+          ),
+          Text(
+            monthDisplay,
+            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+          ),
+          IconButton.filledTonal(
+            onPressed: _nextMonth,
+            icon: const Icon(Icons.chevron_right_rounded, size: 20),
+            style: IconButton.styleFrom(backgroundColor: colorScheme.surface),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainOverview(BuildContext context, double milk, double amount, bool isLive) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return DashboardCard(
+      color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.2),
+      padding: 24,
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('TOTAL PRODUCTION', 
+                    style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${AppDateUtils.formatQuantity(milk)}L',
+                    style: theme.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSurface),
+                  ),
+                ],
+              ),
+              Icon(Icons.water_drop_rounded, color: colorScheme.primary.withValues(alpha: 0.4), size: 48),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Container(height: 1, color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(isLive ? 'ESTIMATED EARNINGS' : 'FINAL EARNINGS', 
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: isLive ? colorScheme.primary : Colors.green, 
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.5,
+                    )),
+                  const SizedBox(height: 4),
+                  Text(
+                    AppDateUtils.formatCurrency(amount),
+                    style: theme.textTheme.headlineLarge?.copyWith(
+                      fontWeight: FontWeight.w900, 
+                      color: isLive ? colorScheme.primary : Colors.green,
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: (isLive ? colorScheme.primary : Colors.green).withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.payments_rounded, color: isLive ? colorScheme.primary : Colors.green),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAnimalGrid(BuildContext context, double cowMilk, double buffaloMilk, double cowAmount, double buffaloAmount, double cowRate, double buffaloRate) {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildAnimalMiniCard(
+            context,
+            'Cow Production',
+            '🐄',
+            cowMilk,
+            cowAmount,
+            cowRate,
+            Colors.brown.shade300,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _buildAnimalMiniCard(
+            context,
+            'Buffalo Production',
+            '🐃',
+            buffaloMilk,
+            buffaloAmount,
+            buffaloRate,
+            Colors.blueGrey.shade300,
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildSearchAndSortBar(ColorScheme colorScheme) {
+  Widget _buildAnimalMiniCard(BuildContext context, String title, String emoji, double qty, double amount, double rate, Color accent) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 20)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(title, 
+                  style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.outline),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text('${AppDateUtils.formatQuantity(qty)}L', 
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900, color: accent)),
+          const SizedBox(height: 4),
+          Text(AppDateUtils.formatCurrency(amount), 
+            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.onSurface)),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('₹${rate.toInt()}/L', 
+              style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricsGrid(BuildContext context, double avg, int active, String? progressDisplay, MilkRecord? peak) {
+    return Row(
+      children: [
+        Expanded(child: _buildMetricTile(context, 'Daily Avg', '${AppDateUtils.formatQuantity(avg)}L', Icons.auto_graph_rounded)),
+        const SizedBox(width: 8),
+        Expanded(child: _buildMetricTile(context, progressDisplay != null ? 'Month Progress' : 'Active Days', progressDisplay ?? '${active}d', Icons.calendar_today_rounded)),
+        const SizedBox(width: 8),
+        Expanded(child: _buildMetricTile(context, 'Peak Output', peak != null ? '${AppDateUtils.formatQuantity(peak.totalMilk)}L' : '—', Icons.star_rounded)),
+      ],
+    );
+  }
+
+  Widget _buildMetricTile(BuildContext context, String label, String value, IconData icon) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 18, color: colorScheme.primary.withValues(alpha: 0.8)),
+          const SizedBox(height: 8),
+          Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+          const SizedBox(height: 2),
+          Text(label, 
+            style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontSize: 10),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRateManagementCard(BuildContext context, DairyProvider provider) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final settings = provider.settings;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.currency_exchange_rounded, color: Colors.orange, size: 20),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('BILLING RATE DEFAULTS', 
+                  style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.outline, letterSpacing: 0.5)),
+                const SizedBox(height: 4),
+                Text(
+                  'Cow: ₹${settings.defaultCowRate.toInt()} • Buffalo: ₹${settings.defaultBuffaloRate.toInt()}',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonal(
+            onPressed: () => _showEditDefaultRatesDialog(context, provider),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('Edit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistoryControls(ColorScheme colorScheme) {
     return Row(
       children: [
         Expanded(
           child: TextField(
             onChanged: (v) => setState(() => _searchQuery = v),
-            decoration: const InputDecoration(
-              hintText: 'Search range, month...',
-              prefixIcon: Icon(Icons.search, size: 20),
+            decoration: InputDecoration(
+              hintText: 'Search past bills...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
               isDense: true,
-              contentPadding: EdgeInsets.symmetric(vertical: 12),
+              filled: true,
+              fillColor: colorScheme.surfaceContainerLowest,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+              contentPadding: const EdgeInsets.symmetric(vertical: 0),
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        IconButton(
-          onPressed: () => _showSortMenu(context),
-          icon: const Icon(Icons.sort),
-          tooltip: 'Sort Billing Periods',
-          style: IconButton.styleFrom(
-            backgroundColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        const SizedBox(width: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: IconButton(
+            onPressed: () => _showSortMenu(context),
+            icon: const Icon(Icons.tune_rounded, size: 22),
+            tooltip: 'Filter & Sort',
           ),
         ),
       ],
@@ -304,10 +588,7 @@ class _BillsScreenState extends State<BillsScreen> {
       position: const RelativeRect.fromLTRB(100, 400, 16, 0),
       items: BillSort.values.map((s) => PopupMenuItem(value: s, child: Text(_getSortLabel(s)))).toList(),
     );
-    if (sort != null) {
-      setState(() => _activeSort = sort);
-      _showFeedback('Sorted by ${_getSortLabel(sort)}');
-    }
+    if (sort != null) setState(() => _activeSort = sort);
   }
 
   String _getSortLabel(BillSort s) {
@@ -324,200 +605,91 @@ class _BillsScreenState extends State<BillsScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          _buildFilterChip('This Month', BillFilter.thisMonth),
-          _buildFilterChip('Last Month', BillFilter.lastMonth),
-          _buildFilterChip('This Year', BillFilter.thisYear),
-          _buildFilterChip('All', BillFilter.all),
-          _buildCustomRangeChip(),
+          _buildChip('This Month', BillFilter.thisMonth),
+          _buildChip('Last Month', BillFilter.lastMonth),
+          _buildChip('This Year', BillFilter.thisYear),
+          _buildChip('All History', BillFilter.all),
+          _buildCustomChip(),
         ],
       ),
     );
   }
 
-  Widget _buildFilterChip(String label, BillFilter filter) {
+  Widget _buildChip(String label, BillFilter filter) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: FilterChip(
-        label: Text(label),
+        label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
         selected: _activeFilter == filter,
-        onSelected: (selected) {
-          if (selected) {
+        onSelected: (val) {
+          if (val) {
             setState(() {
               _activeFilter = filter;
               _customRange = null;
-              if (filter == BillFilter.thisMonth) _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+              if (filter == BillFilter.thisMonth) {
+                _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+              } else if (filter == BillFilter.lastMonth) {
+                _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month - 1);
+              }
             });
-            _showFeedback('Filter: $label');
           }
         },
       ),
     );
   }
 
-  Widget _buildCustomRangeChip() {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        label: const Text('Custom Range'),
-        selected: _activeFilter == BillFilter.custom && _customRange != null,
-        onSelected: (selected) async {
-          if (selected) {
-            final range = await showDateRangePicker(
-              context: context,
-              firstDate: DateTime(2020),
-              lastDate: DateTime.now(),
-              builder: (context, child) {
-                return Theme(
-                  data: Theme.of(context).copyWith(
-                    colorScheme: Theme.of(context).colorScheme.copyWith(
-                      primary: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                  child: child!,
-                );
-              },
-            );
-            if (range != null) {
-              setState(() { _activeFilter = BillFilter.custom; _customRange = range; });
-              _showFeedback('Custom range applied');
-            }
+  Widget _buildCustomChip() {
+    return FilterChip(
+      label: const Text('Custom Range', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+      selected: _activeFilter == BillFilter.custom && _customRange != null,
+      onSelected: (val) async {
+        if (val) {
+          final res = await showDateRangePicker(context: context, firstDate: DateTime(2022), lastDate: DateTime.now());
+          if (res != null) {
+            setState(() {
+              _activeFilter = BillFilter.custom;
+              _customRange = res;
+            });
           }
-        },
-      ),
+        }
+      },
     );
   }
 
-  Widget _buildMonthlySummaryCard(BuildContext context, double total, double amount, double avg, int days, MilkRecord? high) {
+  Widget _buildBillHistoryCard(BuildContext context, BillingPeriod bill, int num) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    return DashboardCard(
-      color: colorScheme.primaryContainer.withValues(alpha: 0.85),
-      padding: 24,
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("MONTHLY TOTAL", style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onPrimaryContainer, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
-                  const SizedBox(height: 4),
-                  Text(AppDateUtils.formatQuantity(total), style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.primary)),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text("EST. AMOUNT", style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onPrimaryContainer, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
-                  const SizedBox(height: 4),
-                  FittedBox(child: Text(AppDateUtils.formatCurrency(amount), style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.primary))),
-                ],
-              ),
-            ],
-          ),
-          const Divider(height: 32),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _buildSummaryMiniItem(context, "Avg Daily", AppDateUtils.formatQuantity(avg)),
-              _buildSummaryMiniItem(context, "Active Days", "$days"),
-              _buildSummaryMiniItem(context, "Peak Production", high != null ? AppDateUtils.formatQuantity(high.totalMilk) : "N/A"),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPeriodSummaryCard(BuildContext context, double totalMilk, double estimatedAmount, double cowRate, double buffaloRate) {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _buildSmallSummary(context, 'Billing Period Milk', AppDateUtils.formatQuantity(totalMilk), Icons.water_drop, Colors.blue),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildSmallSummary(context, 'Current Rates', 'C:₹${cowRate.toInt()} | B:₹${buffaloRate.toInt()}', Icons.currency_rupee, Colors.orange),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _buildSmallSummary(context, 'Estimated Period Amount', AppDateUtils.formatCurrency(estimatedAmount), Icons.account_balance_wallet, Colors.green),
-      ],
-    );
-  }
-
-  Widget _buildSummaryMiniItem(BuildContext context, String label, String value) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 10)),
-        const SizedBox(height: 2),
-        Text(value, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
-      ],
-    );
-  }
-
-  Widget _buildAnimalBreakdownRow(BuildContext context, Map<String, double> qty) {
-    final total = qty['total'] ?? 1.0;
-    final cowTotal = qty['cowTotal'] ?? 0.0;
-    final buffTotal = qty['buffaloTotal'] ?? 0.0;
-    return Row(
-      children: [
-        Expanded(child: _buildAnimalBreakdownCard(context, "🐄 Cow", cowTotal, total, Colors.brown)),
-        const SizedBox(width: 12),
-        Expanded(child: _buildAnimalBreakdownCard(context, "🐃 Buffalo", buffTotal, total, Colors.blueGrey)),
-      ],
-    );
-  }
-
-  Widget _buildAnimalBreakdownCard(BuildContext context, String title, double qty, double total, Color color) {
-    final theme = Theme.of(context);
-    final percent = total > 0 ? (qty / total * 100).round() : 0;
-    return DashboardCard(
-      color: color.withValues(alpha: 0.1),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold, color: color)),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(AppDateUtils.formatQuantity(qty), style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-                child: Text("$percent%", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color)),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBillCard(BuildContext context, BillingPeriod period, DairyProvider provider, int periodNumber) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final range = AppDateUtils.formatRangeDisplay(period.startDate, period.endDate);
     
-    return Card(
+    return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
       child: InkWell(
-        onTap: () => Navigator.push(
-          context, 
-          MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: period))
-        ),
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: bill))),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(20),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primaryContainer, 
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text('BILL #$num', 
+                      style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onPrimaryContainer)),
+                  ),
+                  Icon(Icons.arrow_forward_ios_rounded, size: 14, color: colorScheme.outline),
+                ],
+              ),
+              const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -525,59 +697,17 @@ class _BillsScreenState extends State<BillsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              "Bill Number: #$periodNumber",
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colorScheme.primary, 
-                                fontWeight: FontWeight.bold
-                              )
-                            ),
-                            if (period.isDraft) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.orange.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: const Text(
-                                  "DRAFT",
-                                  style: TextStyle(
-                                    color: Colors.orange,
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                        Text(AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate), 
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
                         const SizedBox(height: 4),
-                        Text(
-                          "Billing Period: $range", 
-                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)
-                        ),
+                        Text('${AppDateUtils.formatQuantity(bill.totalMilk)}L Collected Total', 
+                          style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold)),
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 22),
-                    color: colorScheme.error,
-                    tooltip: 'Delete Billing Period',
-                    onPressed: () => _confirmDelete(context, period, provider),
-                    constraints: const BoxConstraints(),
-                    padding: EdgeInsets.zero,
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _buildBillDetail(context, 'Total Milk', AppDateUtils.formatQuantity(period.totalMilk)),
-                  _buildBillDetail(context, 'Total Amount', AppDateUtils.formatCurrency(period.totalAmount)),
+                  const SizedBox(width: 8),
+                  Text(AppDateUtils.formatCurrency(bill.totalAmount), 
+                    style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900, color: Colors.green)),
                 ],
               ),
             ],
@@ -587,35 +717,20 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Widget _buildBillDetail(BuildContext context, String label, String value) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
-        Text(value, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
-      ],
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context, String message, IconData icon, {bool isHistory = false}) {
+  Widget _buildEmptyState(BuildContext context, String msg, IconData icon, {bool isHistory = false}) {
     final theme = Theme.of(context);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 48),
+        padding: const EdgeInsets.symmetric(vertical: 60),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(color: theme.colorScheme.primary.withValues(alpha: 0.1), shape: BoxShape.circle),
-              child: Icon(icon, size: 48, color: theme.colorScheme.primary.withValues(alpha: 0.5)),
-            ),
-            const SizedBox(height: 24),
-            Text(message, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+            Icon(icon, size: 56, color: theme.colorScheme.outline.withValues(alpha: 0.3)),
+            const SizedBox(height: 16),
+            Text(msg, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, color: theme.colorScheme.outline)),
             const SizedBox(height: 8),
             Text(
-              isHistory ? "Try adjusting your filters or generate a new billing period." : "Record daily production to see monthly stats.",
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              isHistory ? "Try a different filter or search term." : "Start recording milk to see monthly insights.",
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline.withValues(alpha: 0.7)),
               textAlign: TextAlign.center,
             ),
           ],
@@ -624,224 +739,24 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Widget _buildSmallSummary(BuildContext context, String title, String val, IconData icon, Color color) {
-    final theme = Theme.of(context);
-    return DashboardCard(
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
-            child: Icon(icon, color: color, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
-                Text(val, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(BuildContext context, String title) {
-    return Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold));
-  }
-
-  void _showFeedback(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating));
-  }
-
-  Future<void> _handleGenerateBill(BuildContext context, DairyProvider provider, {bool tillToday = false}) async {
-    final now = DateTime.now();
-    final period = CalculationService.getBillingPeriodForDate(now);
-    final startDate = period['startDate'] as DateTime;
-    
-    // If tillToday is true, use now as endDate, otherwise use the period end date
-    final endDate = tillToday ? now : (period['endDate'] as DateTime);
-
-    // Check if a finalized bill already exists for this exact period
-    if (!tillToday) {
-      final existing = provider.weeklyBills.any((b) =>
-        b.status == BillStatus.finalized &&
-        AppDateUtils.formatDateToIso(b.startDate) == AppDateUtils.formatDateToIso(startDate) &&
-        AppDateUtils.formatDateToIso(b.endDate) == AppDateUtils.formatDateToIso(endDate)
-      );
-
-      if (existing) {
-        _showFeedback('Billing period already exists.');
-        return;
-      }
-    }
-
-    final records = provider.milkRecords.where((r) {
-      final d = DateTime(r.date.year, r.date.month, r.date.day);
-      return (d.isAfter(startDate.subtract(const Duration(seconds: 1))) &&
-              d.isBefore(endDate.add(const Duration(days: 1))));
-    }).toList();
-
-    if (records.isEmpty) {
-      _showFeedback('No milk records found for this period.');
-      return;
-    }
-
-    // Default rates to show in dialog
-    const defaultCowRate = 42.0;
-    const defaultBuffaloRate = 60.0;
-
+  Future<void> _showEditDefaultRatesDialog(BuildContext context, DairyProvider provider) async {
     final rates = await showDialog<Map<String, double>>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => const _GenerateBillDialog(
-        initialCowRate: defaultCowRate,
-        initialBuffaloRate: defaultBuffaloRate,
+      builder: (context) => GenerateBillDialog(
+        title: 'Edit Default Rates',
+        confirmButtonText: 'SAVE DEFAULTS',
+        initialCowRate: provider.settings.defaultCowRate,
+        initialBuffaloRate: provider.settings.defaultBuffaloRate,
       ),
     );
 
-    if (rates == null) return;
-
-    final cowRate = rates['cowRate']!;
-    final buffaloRate = rates['buffaloRate']!;
-
-    setState(() => _isGenerating = true);
-    try {
-      await Future.delayed(const Duration(milliseconds: 600));
-      
-      final periodBill = CalculationService.calculatePeriodBill(
-        records: records,
-        startDate: startDate,
-        endDate: endDate,
-        cowRate: cowRate,
-        buffaloRate: buffaloRate,
-        status: tillToday ? BillStatus.draft : BillStatus.finalized,
+    if (rates != null) {
+      await provider.updateDefaultRates(rates['cowRate']!, rates['buffaloRate']!);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Billing rates updated successfully'), behavior: SnackBarBehavior.floating),
       );
-      await provider.saveWeeklyBill(periodBill);
-      _showFeedback(tillToday ? 'Draft billing period generated successfully' : 'Billing period generated successfully');
-    } catch (e) {
-      _showFeedback('Error generating billing period: $e');
-    } finally {
-      if (mounted) setState(() => _isGenerating = false);
     }
-  }
-
-  Future<void> _confirmDelete(BuildContext context, BillingPeriod period, DairyProvider provider) async {
-    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Delete Billing Period?'), content: const Text('This action cannot be undone.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')), TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error), child: const Text('DELETE'))]));
-    if (confirmed == true) { await provider.deleteWeeklyBill(period.id); _showFeedback('Billing period deleted successfully.'); }
-  }
-}
-
-class _GenerateBillDialog extends StatefulWidget {
-  final double initialCowRate;
-  final double initialBuffaloRate;
-
-  const _GenerateBillDialog({
-    required this.initialCowRate,
-    required this.initialBuffaloRate,
-  });
-
-  @override
-  State<_GenerateBillDialog> createState() => _GenerateBillDialogState();
-}
-
-class _GenerateBillDialogState extends State<_GenerateBillDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _cowRateController;
-  late final TextEditingController _buffaloRateController;
-
-  @override
-  void initState() {
-    super.initState();
-    _cowRateController = TextEditingController(
-      text: widget.initialCowRate % 1 == 0 ? widget.initialCowRate.toInt().toString() : widget.initialCowRate.toString()
-    );
-    _buffaloRateController = TextEditingController(
-      text: widget.initialBuffaloRate % 1 == 0 ? widget.initialBuffaloRate.toInt().toString() : widget.initialBuffaloRate.toString()
-    );
-  }
-
-  @override
-  void dispose() {
-    _cowRateController.dispose();
-    _buffaloRateController.dispose();
-    super.dispose();
-  }
-
-  String? _validateRate(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return 'Rate is required';
-    }
-    final parsed = double.tryParse(value);
-    if (parsed == null) {
-      return 'Must be a valid number';
-    }
-    if (parsed <= 0) {
-      return 'Must be positive';
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Enter Milk Rates'),
-      content: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _cowRateController,
-                decoration: const InputDecoration(
-                  labelText: 'Cow Rate (₹)',
-                  prefixIcon: Icon(Icons.currency_rupee),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                validator: _validateRate,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _buffaloRateController,
-                decoration: const InputDecoration(
-                  labelText: 'Buffalo Rate (₹)',
-                  prefixIcon: Icon(Icons.currency_rupee),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                validator: _validateRate,
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('CANCEL'),
-        ),
-        ElevatedButton(
-          onPressed: () {
-            if (_formKey.currentState!.validate()) {
-              final cow = double.parse(_cowRateController.text);
-              final buffalo = double.parse(_buffaloRateController.text);
-              Navigator.pop(context, {
-                'cowRate': cow,
-                'buffaloRate': buffalo,
-              });
-            }
-          },
-          child: const Text('GENERATE'),
-        ),
-      ],
-    );
   }
 }

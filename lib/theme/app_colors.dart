@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  // Light Palette
+  // --- Light Palette ---
   static const lightPrimary = Color(0xFF1E5E3A);
   static const lightOnPrimary = Color(0xFFFFFFFF);
   static const lightPrimaryContainer = Color(0xFFD8F3E5);
@@ -22,7 +22,7 @@ class AppColors {
   static const lightOnSurface = Color(0xFF181D18);
   static const lightOnSurfaceVariant = Color(0xFF414942);
 
-  // Dark Palette
+  // --- Dark Palette ---
   static const darkPrimary = Color(0xFF72DA9F);
   static const darkOnPrimary = Color(0xFF00391E);
   static const darkPrimaryContainer = Color(0xFF00522E);
@@ -39,12 +39,16 @@ class AppColors {
   static const darkOnSurface = Color(0xFFE0E4DF);
   static const darkOnSurfaceVariant = Color(0xFFC1C9C1);
 
-  // Accents
+  // --- Animal Accents (Theme Independent) ---
+  static final cowAccent = Colors.brown.shade300;
+  static final buffaloAccent = Colors.blueGrey.shade300;
+  
   static const cowBadge = Color(0xFFFFF3E0);
   static const cowBadgeText = Color(0xFF795548);
   static const buffaloBadge = Color(0xFFECEFF1);
   static const buffaloBadgeText = Color(0xFF37474F);
 
-  static const daySun = Color(0xFFF57F17);
-  static const nightMoon = Color(0xFF3F51B5);
+  // --- Collection Accents ---
+  static const morningSun = Color(0xFFF57F17);
+  static const eveningMoon = Color(0xFF3F51B5);
 }

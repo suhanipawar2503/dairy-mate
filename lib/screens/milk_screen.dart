@@ -5,8 +5,8 @@ import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
-import 'package:dairymate/widgets/dashboard_card.dart';
 import 'package:dairymate/widgets/milk_history_item.dart';
+import 'package:dairymate/screens/milk_record_details_screen.dart';
 
 class MilkScreen extends StatefulWidget {
   const MilkScreen({super.key});
@@ -45,25 +45,6 @@ class _MilkScreenState extends State<MilkScreen> {
     _buffaloDayController.dispose();
     _buffaloNightController.dispose();
     super.dispose();
-  }
-
-  void _editRecord(MilkRecord record) {
-    setState(() {
-      _selectedDate = record.date;
-      _isEditing = true;
-      _editingId = record.id;
-      _cowDayController.text = record.cowDay.toString();
-      _cowNightController.text = record.cowNight.toString();
-      _buffaloDayController.text = record.buffaloDay.toString();
-      _buffaloNightController.text = record.buffaloNight.toString();
-    });
-
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
-    _cowDayFocusNode.requestFocus();
   }
 
   void _loadRecordForDate(DateTime date, {bool shouldScrollAndFocus = false}) {
@@ -126,9 +107,7 @@ class _MilkScreenState extends State<MilkScreen> {
 
     final dateIso = AppDateUtils.formatDateToIso(_selectedDate);
     
-    // Logic to prevent duplicates and handle updates strictly
     if (_isEditing && _editingId != null) {
-      // Direct update of the known ID
       final record = MilkRecord(
         id: _editingId!,
         date: _selectedDate,
@@ -141,7 +120,6 @@ class _MilkScreenState extends State<MilkScreen> {
       await provider.updateMilkRecord(record);
       _showSuccessFeedback('Milk record updated successfully.');
     } else {
-      // Check if a record already exists for this date (Prevents duplication if user manually changed date)
       final existingIndex = provider.milkRecords.indexWhere(
         (r) => AppDateUtils.formatDateToIso(r.date) == dateIso
       );
@@ -165,10 +143,8 @@ class _MilkScreenState extends State<MilkScreen> {
       }
     }
 
-    // Refresh history and dashboard through provider
     await provider.refreshAll();
 
-    // Exit edit mode and reset form
     setState(() {
       _isEditing = false;
       _editingId = null;
@@ -187,41 +163,20 @@ class _MilkScreenState extends State<MilkScreen> {
     );
   }
 
-  void _confirmDelete(MilkRecord record) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Milk Record?'),
-        content: const Text('This action cannot be undone.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () {
-              Provider.of<DairyProvider>(context, listen: false).deleteMilkRecord(record.id);
-              Navigator.pop(context);
-              _loadRecordForDate(_selectedDate);
-            },
-            child: Text('DELETE', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final provider = Provider.of<DairyProvider>(context);
     final stats = CalculationService.calculateMilkStats(provider.milkRecords);
     
     return Scaffold(
+      backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Milk Production'),
+        title: const Text('Milk Production', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
-            icon: const Icon(Icons.calendar_month),
+            icon: const Icon(Icons.calendar_today_rounded),
             onPressed: () async {
               final picked = await showDatePicker(
                 context: context,
@@ -238,7 +193,7 @@ class _MilkScreenState extends State<MilkScreen> {
         onRefresh: () => provider.refreshAll(),
         child: SingleChildScrollView(
           controller: _scrollController,
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           physics: const AlwaysScrollableScrollPhysics(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -246,123 +201,67 @@ class _MilkScreenState extends State<MilkScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: DashboardCard(
-                      color: Colors.blue.withValues(alpha: 0.1),
-                      child: Column(
-                        children: [
-                          const Icon(Icons.water_drop, color: Colors.blue),
-                          const SizedBox(height: 4),
-                          const Text('Today\'s Total', style: TextStyle(fontSize: 12)),
-                          Text(
-                            '${stats.todayTotal.toStringAsFixed(1)}L',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                          ),
-                        ],
-                      ),
+                    child: _buildProductionStatCard(
+                      context, 
+                      'TODAY', 
+                      '${AppDateUtils.formatQuantity(stats.todayTotal)}L', 
+                      Icons.water_drop_rounded, 
+                      colorScheme.primary
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: DashboardCard(
-                      color: Colors.green.withValues(alpha: 0.1),
-                      child: Column(
-                        children: [
-                          const Icon(Icons.bar_chart, color: Colors.green),
-                          const SizedBox(height: 4),
-                          const Text('Month Avg', style: TextStyle(fontSize: 12)),
-                          Text(
-                            '${stats.monthlyAverage.toStringAsFixed(1)}L',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                          ),
-                        ],
-                      ),
+                    child: _buildProductionStatCard(
+                      context, 
+                      'AVG DAILY', 
+                      '${AppDateUtils.formatQuantity(stats.monthlyAverage)}L', 
+                      Icons.show_chart_rounded, 
+                      Colors.green
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 24),
-              Card(
-                elevation: 0,
-                color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(_selectedDate)),
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          if (_isEditing)
-                            Chip(
-                              label: const Text('Editing'),
-                              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                              labelStyle: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onPrimaryContainer),
-                            ),
-                        ],
-                      ),
-                      const Divider(height: 24),
-                      _buildEntrySection('Cow', _cowDayController, _cowNightController, isFirst: true),
-                      const SizedBox(height: 16),
-                      _buildEntrySection('Buffalo', _buffaloDayController, _buffaloNightController),
-                      const SizedBox(height: 24),
-                      Row(
-                        children: [
-                          if (_isEditing)
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () => _confirmDelete(provider.milkRecords.firstWhere((r) => r.id == _editingId)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Theme.of(context).colorScheme.error,
-                                  side: BorderSide(color: Theme.of(context).colorScheme.error),
-                                  padding: const EdgeInsets.symmetric(vertical: 16),
-                                ),
-                                child: const Text('DELETE'),
-                              ),
-                            ),
-                          if (_isEditing) const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: ElevatedButton(
-                              onPressed: _saveRecord,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Theme.of(context).colorScheme.primary,
-                                foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              child: Text(_isEditing ? 'Update Milk Record' : 'SAVE RECORD'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              
+              _buildSectionLabel(context, 'Entry Details'),
+              const SizedBox(height: 12),
+              _buildEntryFormCard(context),
+              
               const SizedBox(height: 32),
-              Text(
-                'Recent Records',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _buildSectionLabel(context, 'Recent Records'),
+                  TextButton(
+                    onPressed: () => provider.setMilkFilter(MilkFilter.thisMonth),
+                    child: const Text('View All'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: provider.milkRecords.take(10).length,
-                separatorBuilder: (context, index) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final record = provider.milkRecords[index];
-                  return MilkHistoryItem(
-                    record: record,
-                    onEdit: () => _editRecord(record),
-                    onDelete: () => _confirmDelete(record),
-                  );
-                },
-              ),
+              const SizedBox(height: 8),
+              if (provider.milkRecords.isEmpty)
+                _buildEmptyState(context)
+              else
+                ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: provider.milkRecords.take(10).length,
+                  itemBuilder: (context, index) {
+                    final record = provider.milkRecords[index];
+                    return MilkHistoryItem(
+                      record: record,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => MilkRecordDetailsScreen(record: record),
+                          ),
+                        ).then((_) => _loadRecordForDate(_selectedDate));
+                      },
+                    );
+                  },
+                ),
+              const SizedBox(height: 40),
             ],
           ),
         ),
@@ -370,39 +269,174 @@ class _MilkScreenState extends State<MilkScreen> {
     );
   }
 
-  Widget _buildEntrySection(String label, TextEditingController day, TextEditingController night, {bool isFirst = false}) {
+  Widget _buildSectionLabel(BuildContext context, String title) {
+    return Text(
+      title.toUpperCase(),
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        fontWeight: FontWeight.w900,
+        letterSpacing: 1.2,
+        color: Theme.of(context).colorScheme.outline,
+      ),
+    );
+  }
+
+  Widget _buildProductionStatCard(BuildContext context, String label, String value, IconData icon, Color color) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(height: 12),
+          Text(
+            value,
+            style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSurface),
+          ),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntryFormCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final dateDisplay = AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(_selectedDate));
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(dateDisplay, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+                  Text(
+                    _isEditing ? 'Editing existing record' : 'Creating new record',
+                    style: theme.textTheme.labelSmall?.copyWith(color: _isEditing ? colorScheme.primary : colorScheme.outline, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              IconButton.filledTonal(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _selectedDate,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime.now(),
+                  );
+                  if (picked != null) _loadRecordForDate(picked);
+                },
+                icon: const Icon(Icons.edit_calendar_rounded, size: 20),
+              ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Divider(height: 1),
+          ),
+          _buildEntrySection(context, 'Cow Production', '🐄', _cowDayController, _cowNightController, isFirst: true, accent: Colors.brown.shade300),
+          const SizedBox(height: 24),
+          _buildEntrySection(context, 'Buffalo Production', '🐃', _buffaloDayController, _buffaloNightController, accent: Colors.blueGrey.shade300),
+          const SizedBox(height: 32),
+          ElevatedButton.icon(
+            onPressed: _saveRecord,
+            icon: Icon(_isEditing ? Icons.update_rounded : Icons.save_rounded),
+            label: Text(_isEditing ? 'UPDATE RECORD' : 'SAVE COLLECTION', style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: colorScheme.primary,
+              foregroundColor: colorScheme.onPrimary,
+              minimumSize: const Size(double.infinity, 60),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              elevation: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntrySection(BuildContext context, String label, String emoji, TextEditingController day, TextEditingController night, {bool isFirst = false, required Color accent}) {
+    final theme = Theme.of(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
+        Row(
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 18)),
+            const SizedBox(width: 8),
+            Text(label, style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: TextFormField(
-                controller: day,
-                focusNode: isFirst ? _cowDayFocusNode : null,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Day (L)',
-                  prefixIcon: Icon(Icons.wb_sunny_outlined),
-                ),
-              ),
+              child: _buildMilkTextField(context, day, 'Morning', Icons.wb_sunny_rounded, accent, focusNode: isFirst ? _cowDayFocusNode : null),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: TextFormField(
-                controller: night,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Night (L)',
-                  prefixIcon: Icon(Icons.nightlight_outlined),
-                ),
-              ),
+              child: _buildMilkTextField(context, night, 'Evening', Icons.nights_stay_rounded, accent),
             ),
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildMilkTextField(BuildContext context, TextEditingController controller, String label, IconData icon, Color color, {FocusNode? focusNode}) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return TextFormField(
+      controller: controller,
+      focusNode: focusNode,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold, fontSize: 12),
+        prefixIcon: Icon(icon, size: 18, color: color.withValues(alpha: 0.7)),
+        suffixText: 'L',
+        suffixStyle: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.outline),
+        filled: true,
+        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(40),
+      child: Column(
+        children: [
+          Icon(Icons.water_drop_outlined, size: 64, color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.3)),
+          const SizedBox(height: 16),
+          const Text('No records found.', style: TextStyle(fontWeight: FontWeight.bold)),
+        ],
+      ),
     );
   }
 }

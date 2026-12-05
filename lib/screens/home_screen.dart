@@ -2,140 +2,110 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
-import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/widgets/dashboard_card.dart';
+import 'package:dairymate/services/calculation_service.dart';
+import 'package:dairymate/screens/monthly_billing_history_screen.dart';
+import 'package:dairymate/screens/settings_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<DairyProvider>(
-      builder: (context, provider, child) {
-        if (provider.isLoading) {
-          return const Center(child: CircularProgressIndicator());
-        }
+    final colorScheme = Theme.of(context).colorScheme;
 
-        final now = DateTime.now();
-        final todayIso = AppDateUtils.formatDateToIso(now);
-        
-        // Today's Milk Record
-        MilkRecord? todayRecord;
-        try {
-          todayRecord = provider.milkRecords.firstWhere(
-            (r) => AppDateUtils.formatDateToIso(r.date) == todayIso,
-          );
-        } catch (_) {
-          todayRecord = null;
-        }
-
-        // Hardcoded defaults for estimation
-        const defaultCowRate = 42.0;
-        const defaultBuffaloRate = 60.0;
-
-        // Current Billing Period Logic (Firebase-backed if bill exists)
-        final currentRange = CalculationService.getCurrentBillingPeriod();
-        final DateTime standardStart = currentRange['startDate'];
-        final DateTime standardEnd = currentRange['endDate'];
-        final periodNum = currentRange['periodNumber'] as int;
-
-        // Check for an existing saved bill (Draft or Final) for this period in Firebase
-        final existingBill = provider.weeklyBills.where((b) {
-          return !b.startDate.isBefore(standardStart) && !b.startDate.isAfter(standardEnd);
-        }).firstOrNull;
-
-        double periodQtyTotal;
-        double periodBillEstimate;
-        String rangeDisplay;
-        bool isDraft = false;
-
-        if (existingBill != null) {
-          // Use data from saved Firebase document
-          periodQtyTotal = existingBill.totalMilk;
-          periodBillEstimate = existingBill.totalAmount;
-          rangeDisplay = AppDateUtils.formatRangeDisplay(existingBill.startDate, existingBill.endDate);
-          isDraft = existingBill.status == BillStatus.draft;
-        } else {
-          // Calculate real-time estimate from milk records
-          final periodRecords = provider.milkRecords.where((r) {
-            final d = DateTime(r.date.year, r.date.month, r.date.day);
-            return (d.isAfter(standardStart.subtract(const Duration(seconds: 1))) &&
-                   d.isBefore(standardEnd.add(const Duration(days: 1))));
-          }).toList();
-          
-          final calculatedBill = CalculationService.calculatePeriodBill(
-            records: periodRecords,
-            startDate: standardStart,
-            endDate: standardEnd,
-            cowRate: defaultCowRate,
-            buffaloRate: defaultBuffaloRate,
-          );
-          periodQtyTotal = calculatedBill.totalMilk;
-          periodBillEstimate = calculatedBill.totalAmount;
-          rangeDisplay = AppDateUtils.formatRangeDisplay(calculatedBill.startDate, calculatedBill.endDate);
-        }
-
-        // Monthly Summary
-        final monthlyRecords = provider.milkRecords.where((r) =>
-            r.date.year == now.year && r.date.month == now.month).toList();
-        final monthlyQty = CalculationService.calculateQuantities(monthlyRecords);
-        final monthlyAmountEstimate = (monthlyQty['cowTotal']! * defaultCowRate) +
-            (monthlyQty['buffaloTotal']! * defaultBuffaloRate);
-
-        // Upcoming Calving (Nearest Active Record)
-        BreedingRecord? upcomingCalving;
-        final activeRecords = provider.breedingRecords.where((r) => r.status == BreedingStatus.active).toList();
-        if (activeRecords.isNotEmpty) {
-          activeRecords.sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
-          upcomingCalving = activeRecords.first;
-        }
-
-        return RefreshIndicator(
-          onRefresh: () => provider.refreshAll(),
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildHeader(context, provider.userName),
-                const SizedBox(height: 20),
-                _buildTodayMilkCard(context, todayRecord, provider),
-                const SizedBox(height: 16),
-                _buildPeriodMonthlyRow(
-                    context, 
-                    provider, 
-                    periodNum,
-                    periodQtyTotal,
-                    periodBillEstimate, 
-                    rangeDisplay,
-                    monthlyQty['total']!, 
-                    monthlyAmountEstimate,
-                    isDraft,
-                ),
-                const SizedBox(height: 16),
-                _buildUpcomingCalvingCard(context, provider, upcomingCalving),
-                const SizedBox(height: 24),
-                _buildQuickActions(context, provider),
-              ],
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: AppBar(
+        title: const Text('DairyMate', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+        centerTitle: false,
+        actions: [
+          IconButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
             ),
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Settings',
           ),
-        );
-      },
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: Consumer<DairyProvider>(
+        builder: (context, provider, child) {
+          if (provider.isLoading && provider.milkRecords.isEmpty && provider.billingPeriods.isEmpty) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final now = DateTime.now();
+          final todayIso = AppDateUtils.formatDateToIso(now);
+          
+          MilkRecord? todayRecord;
+          try {
+            todayRecord = provider.milkRecords.firstWhere(
+              (r) => AppDateUtils.formatDateToIso(r.date) == todayIso,
+            );
+          } catch (_) {
+            todayRecord = null;
+          }
+
+          final overview = provider.getMonthlyOverview(now);
+          final currentBill = overview['draft'] as BillingPeriod?;
+          
+          final finalizedBills = provider.billingPeriods.where((b) => b.status == BillStatus.finalized).toList()
+            ..sort((a, b) => b.startDate.compareTo(a.startDate));
+          final latestFinal = finalizedBills.firstOrNull;
+          
+          final bool isLive = currentBill != null;
+          final latestBill = currentBill ?? latestFinal;
+          
+          BreedingRecord? upcomingCalving;
+          final activeRecords = provider.breedingRecords.where((r) => r.status == BreedingStatus.active).toList();
+          if (activeRecords.isNotEmpty) {
+            activeRecords.sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
+            upcomingCalving = activeRecords.first;
+          }
+
+          return RefreshIndicator(
+            onRefresh: () => provider.refreshAll(),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildWelcomeHeader(context, provider.userName),
+                  const SizedBox(height: 24),
+                  _buildTodayMilkCard(context, todayRecord, provider),
+                  const SizedBox(height: 24),
+                  _buildMonthlyBillingDashboard(context, overview, provider),
+                  const SizedBox(height: 16),
+                  _buildCurrentPeriodStatus(context, latestBill, isLive, provider),
+                  const SizedBox(height: 24),
+                  _buildUpcomingCalvingCard(context, provider, upcomingCalving),
+                  const SizedBox(height: 32),
+                  _buildQuickActions(context, provider),
+                  const SizedBox(height: 40),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildHeader(BuildContext context, String? name) {
+  Widget _buildWelcomeHeader(BuildContext context, String? name) {
     final hour = DateTime.now().hour;
-    String greetingPrefix = "Good Evening,";
+    String greeting = "Good Evening";
     if (hour >= 4 && hour < 12) {
-      greetingPrefix = "Good Morning,";
+      greeting = "Good Morning";
     } else if (hour >= 12 && hour < 17) {
-      greetingPrefix = "Good Afternoon,";
+      greeting = "Good Afternoon";
     }
 
     final todayDisplay = AppDateUtils.displayFormatWithDay.format(DateTime.now());
@@ -144,22 +114,25 @@ class HomeScreen extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          "$greetingPrefix 👋",
+          "$greeting 👋",
           style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: Theme.of(context).colorScheme.outline,
+                fontWeight: FontWeight.bold,
               ),
         ),
         Text(
-          name ?? 'DairyMate',
+          name ?? 'DairyMate User',
           style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w900,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
         ),
+        const SizedBox(height: 4),
         Text(
           todayDisplay,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.outline,
+                fontWeight: FontWeight.bold,
               ),
         ),
       ],
@@ -169,15 +142,10 @@ class HomeScreen extends StatelessWidget {
   Widget _buildTodayMilkCard(BuildContext context, MilkRecord? record, DairyProvider provider) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-
     final total = record?.totalMilk ?? 0.0;
-    final day = record != null ? (record.cowDay + record.buffaloDay) : 0.0;
-    final night = record != null ? (record.cowNight + record.buffaloNight) : 0.0;
-    final cow = record?.cowTotal ?? 0.0;
-    final buffalo = record?.buffaloTotal ?? 0.0;
 
     return DashboardCard(
-      color: colorScheme.primaryContainer,
+      color: colorScheme.primaryContainer.withValues(alpha: 0.15),
       padding: 20,
       onTap: () => provider.setTab(MainTab.milk),
       child: Column(
@@ -186,75 +154,39 @@ class HomeScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Today's Milk",
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: colorScheme.onPrimaryContainer,
-                ),
+                "Today's Production",
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: colorScheme.primary,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  "Total: ${AppDateUtils.formatQuantity(total)}",
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                  "${AppDateUtils.formatQuantity(total)}L",
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w900,
                     color: colorScheme.onPrimary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          if (record == null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12.0),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: colorScheme.surface.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline, size: 18, color: colorScheme.primary),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        "No milk recorded today.",
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => provider.setTab(MainTab.milk),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      child: const Text("Add Milk"),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          const SizedBox(height: 20),
           Row(
             children: [
-              _buildSmallSummary(context, "☀️", "Day", AppDateUtils.formatQuantity(day)),
+              _buildSmallSummary(context, "☀️", "Morning", AppDateUtils.formatQuantity(record != null ? (record.cowDay + record.buffaloDay) : 0.0)),
               const SizedBox(width: 12),
-              _buildSmallSummary(context, "🌙", "Night", AppDateUtils.formatQuantity(night)),
+              _buildSmallSummary(context, "🌙", "Evening", AppDateUtils.formatQuantity(record != null ? (record.cowNight + record.buffaloNight) : 0.0)),
             ],
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              _buildSmallSummary(context, "🐄", "Cow", AppDateUtils.formatQuantity(cow)),
+              _buildSmallSummary(context, "🐄", "Cow", AppDateUtils.formatQuantity(record?.cowTotal ?? 0.0)),
               const SizedBox(width: 12),
-              _buildSmallSummary(context, "🐃", "Buffalo", AppDateUtils.formatQuantity(buffalo)),
+              _buildSmallSummary(context, "🐃", "Buffalo", AppDateUtils.formatQuantity(record?.buffaloTotal ?? 0.0)),
             ],
           ),
         ],
@@ -264,31 +196,24 @@ class HomeScreen extends StatelessWidget {
 
   Widget _buildSmallSummary(BuildContext context, String emoji, String label, String value) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           children: [
-            Text(emoji, style: const TextStyle(fontSize: 20)),
-            const SizedBox(width: 8),
+            Text(emoji, style: const TextStyle(fontSize: 18)),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    label, 
-                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    value, 
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold), 
-                    overflow: TextOverflow.ellipsis
-                  ),
+                  Text(label, style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold)),
+                  Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
                 ],
               ),
             ),
@@ -298,120 +223,238 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildPeriodMonthlyRow(
-      BuildContext context, 
-      DairyProvider provider, 
-      int periodNum,
-      double periodQty, 
-      double periodBill, 
-      String periodRange,
-      double monthQty, 
-      double monthAmount,
-      bool isDraft,
-  ) {
+  Widget _buildMonthlyBillingDashboard(BuildContext context, Map<String, dynamic> overview, DairyProvider provider) {
     final theme = Theme.of(context);
-    final monthName = DateFormat('MMMM yyyy').format(DateTime.now());
+    final colorScheme = theme.colorScheme;
+    final now = DateTime.now();
+    
+    final totalAmount = overview['totalAmount'] as double;
+    final totalMilk = overview['totalMilk'] as double;
+    final activeDays = overview['activeDays'] as int;
+    final daysInMonth = CalculationService.getDaysInMonth(now.year, now.month);
+    
+    final draft = overview['draft'] as BillingPeriod?;
+    final pendingAmount = draft?.totalAmount ?? 0.0;
+    final finalizedAmount = totalAmount - pendingAmount;
 
-    return Row(
-      children: [
-        Expanded(
-          child: DashboardCard(
-            color: theme.colorScheme.surfaceContainerHighest,
-            onTap: () => provider.setTab(MainTab.bills),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.calendar_month, size: 18, color: theme.colorScheme.primary),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        "Bill Period #$periodNum", 
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text(periodRange, style: theme.textTheme.bodySmall?.copyWith(fontSize: 10, color: theme.colorScheme.outline)),
-                    if (isDraft) ...[
-                      const SizedBox(width: 4),
-                      Text("(DRAFT)", style: TextStyle(color: Colors.orange.shade800, fontSize: 8, fontWeight: FontWeight.bold)),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text("Milk Collected:", style: theme.textTheme.bodySmall),
-                Text(
-                  periodQty > 0 ? AppDateUtils.formatQuantity(periodQty) : "No records", 
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, fontSize: 14),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                Text(isDraft ? "Draft Amount:" : "Estimated Amt:", style: theme.textTheme.bodySmall),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    AppDateUtils.formatCurrency(periodBill),
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
+    final avgDailyRevenue = activeDays > 0 ? totalAmount / activeDays : 0.0;
+    final projectedRevenue = avgDailyRevenue * daysInMonth;
+
+    return DashboardCard(
+      color: colorScheme.surfaceContainer,
+      padding: 24,
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const MonthlyBillingHistoryScreen()),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    DateFormat('MMMM yyyy').format(now).toUpperCase(),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w900, 
+                      color: colorScheme.outline,
+                      letterSpacing: 1.2,
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Text(
+                    "Revenue Dashboard",
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+                  ),
+                ],
+              ),
+              Icon(Icons.analytics_rounded, color: colorScheme.primary.withValues(alpha: 0.5), size: 28),
+            ],
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: DashboardCard(
-            color: theme.colorScheme.surfaceContainerHighest,
-            onTap: () => provider.setTab(MainTab.bills),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.receipt_long, size: 18, color: theme.colorScheme.secondary),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        monthName, 
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), 
-                        overflow: TextOverflow.ellipsis
-                      )
-                    ),
-                  ],
+          const SizedBox(height: 24),
+          
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _buildBigStat(context, "SETTLED", AppDateUtils.formatCurrency(finalizedAmount), Colors.green),
+              _buildBigStat(context, "ESTIMATED", AppDateUtils.formatCurrency(pendingAmount), Colors.blue, crossAxisAlignment: CrossAxisAlignment.end),
+            ],
+          ),
+          
+          const SizedBox(height: 20),
+          
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "PROJECTED: ${AppDateUtils.formatCurrency(projectedRevenue)}",
+                style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.outline),
+              ),
+              Text(
+                "${((totalAmount / (projectedRevenue > 0 ? projectedRevenue : 1)) * 100).toInt()}% of goal",
+                style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.primary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: projectedRevenue > 0 ? totalAmount / projectedRevenue : 0,
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.blue.withValues(alpha: 0.4)),
+                  minHeight: 8,
                 ),
-                const SizedBox(height: 12),
-                Text("Total Milk:", style: theme.textTheme.bodySmall),
-                Text(
-                  monthQty > 0 ? AppDateUtils.formatQuantity(monthQty) : "No records", 
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, fontSize: 14),
-                  overflow: TextOverflow.ellipsis,
+              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: projectedRevenue > 0 ? finalizedAmount / projectedRevenue : 0,
+                  backgroundColor: Colors.transparent,
+                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.green),
+                  minHeight: 8,
                 ),
-                const SizedBox(height: 6),
-                Text("Total Amount:", style: theme.textTheme.bodySmall),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    AppDateUtils.formatCurrency(monthAmount),
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.secondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
+          ),
+          
+          const Divider(height: 48),
+          
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("MONTHLY VOLUME", style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                  Text("${AppDateUtils.formatQuantity(totalMilk)} Liters", style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+                ],
+              ),
+              Row(
+                children: [
+                  _buildCompactTag(context, "🐄", overview['cowMilk'], Colors.brown.shade300),
+                  const SizedBox(width: 8),
+                  _buildCompactTag(context, "🐃", overview['buffaloMilk'], Colors.blueGrey.shade300),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBigStat(BuildContext context, String label, String value, Color color, {CrossAxisAlignment crossAxisAlignment = CrossAxisAlignment.start}) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w900,
+            color: color,
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCompactTag(BuildContext context, String emoji, double qty, Color color) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 12)),
+          const SizedBox(width: 6),
+          Text(
+            "${AppDateUtils.formatQuantity(qty)}L", 
+            style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: color)
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCurrentPeriodStatus(BuildContext context, BillingPeriod? bill, bool isLive, DairyProvider provider) {
+    if (bill == null) return const SizedBox.shrink();
+    
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final range = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isLive ? colorScheme.primary.withValues(alpha: 0.05) : colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: isLive ? colorScheme.primary.withValues(alpha: 0.2) : colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: InkWell(
+        onTap: () => provider.setTab(MainTab.bills),
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isLive ? colorScheme.primary.withValues(alpha: 0.1) : colorScheme.primaryContainer.withValues(alpha: 0.5),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  isLive ? Icons.timer_outlined : Icons.verified_rounded,
+                  color: isLive ? colorScheme.primary : Colors.green,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isLive ? "ONGOING PERIOD" : "LATEST BILL",
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: isLive ? colorScheme.primary : Colors.green,
+                      ),
+                    ),
+                    Text(range, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900)),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    AppDateUtils.formatCurrency(bill.totalAmount),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: isLive ? colorScheme.primary : Colors.green,
+                    ),
+                  ),
+                  Text(
+                    "${AppDateUtils.formatQuantity(bill.totalMilk)}L total",
+                    style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -420,19 +463,22 @@ class HomeScreen extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return DashboardCard(
-      color: colorScheme.secondaryContainer,
+      color: colorScheme.secondaryContainer.withValues(alpha: 0.7),
       onTap: () => provider.setTab(MainTab.breeding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            "Upcoming Calving",
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onSecondaryContainer,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "Upcoming Calving",
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSecondaryContainer),
+              ),
+              const Icon(Icons.pets_rounded, size: 20),
+            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
           if (record != null) ...[
             Builder(builder: (context) {
               final daysLeft = AppDateUtils.getDaysDifferenceFromToday(AppDateUtils.formatDateToIso(record.expectedCalvingDate));
@@ -440,34 +486,31 @@ class HomeScreen extends StatelessWidget {
               return Row(
                 children: [
                   Text(isBuffalo ? "🐃" : "🐄", style: const TextStyle(fontSize: 24)),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           record.animalName, 
-                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
                         ),
                         Text(
-                          "${isBuffalo ? 'Buffalo' : 'Cow'} • Expected: ${AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(record.expectedCalvingDate))}",
-                          style: theme.textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
+                          "Exp: ${AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(record.expectedCalvingDate))}",
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: daysLeft < 0 ? colorScheme.error : colorScheme.secondary,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      daysLeft < 0 ? "⚠️ Calving passed" : "$daysLeft days remaining",
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 10),
+                      daysLeft < 0 ? "PASSED" : "$daysLeft DAYS",
+                      style: const TextStyle(fontWeight: FontWeight.w900, color: Colors.white, fontSize: 10),
                     ),
                   ),
                 ],
@@ -475,8 +518,8 @@ class HomeScreen extends StatelessWidget {
             }),
           ] else
             Text(
-              "No upcoming calving.",
-              style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSecondaryContainer),
+              "No upcoming events scheduled.",
+              style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSecondaryContainer, fontWeight: FontWeight.bold),
             ),
         ],
       ),
@@ -491,42 +534,28 @@ class HomeScreen extends StatelessWidget {
       children: [
         Text(
           "QUICK ACTIONS",
-          style: theme.textTheme.labelLarge?.copyWith(
-            fontWeight: FontWeight.bold,
-            letterSpacing: 1.2,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.5,
             color: theme.colorScheme.outline,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         Row(
           children: [
-            _QuickActionBtn(
-              label: "Add Milk",
-              icon: Icons.water_drop,
-              onTap: () => provider.setTab(MainTab.milk),
-            ),
+            _QuickActionTile(label: "Add Milk", icon: Icons.water_drop_rounded, onTap: () => provider.setTab(MainTab.milk)),
             const SizedBox(width: 12),
-            _QuickActionBtn(
-              label: "Add Breeding",
-              icon: Icons.pets,
-              onTap: () => provider.setTab(MainTab.breeding),
-            ),
+            _QuickActionTile(label: "Breeding", icon: Icons.add_moderator_rounded, onTap: () => provider.setTab(MainTab.breeding)),
           ],
         ),
         const SizedBox(height: 12),
         Row(
           children: [
-            _QuickActionBtn(
-              label: "View Bills",
-              icon: Icons.receipt_long,
-              onTap: () => provider.setTab(MainTab.bills),
-            ),
+            _QuickActionTile(label: "Billing", icon: Icons.receipt_long_rounded, onTap: () => provider.setTab(MainTab.bills)),
             const SizedBox(width: 12),
-            _QuickActionBtn(
-              label: "View History",
-              icon: Icons.history,
-              onTap: () => provider.setTab(MainTab.milk),
-            ),
+            _QuickActionTile(label: "History", icon: Icons.history_edu_rounded, onTap: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const MonthlyBillingHistoryScreen()));
+            }),
           ],
         ),
       ],
@@ -534,45 +563,42 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-class _QuickActionBtn extends StatelessWidget {
+class _QuickActionTile extends StatelessWidget {
   final String label;
   final IconData icon;
   final VoidCallback onTap;
 
-  const _QuickActionBtn({
-    required this.label,
-    required this.icon,
-    required this.onTap,
-  });
+  const _QuickActionTile({required this.label, required this.icon, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     return Expanded(
-      child: DashboardCard(
-        padding: 0,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12.0),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  shape: BoxShape.circle,
+      child: Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(icon, color: colorScheme.primary, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                child: Icon(icon, color: theme.colorScheme.primary, size: 20),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

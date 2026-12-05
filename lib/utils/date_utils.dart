@@ -29,6 +29,10 @@ class AppDateUtils {
     return shortDateFormat.format(date);
   }
 
+  static int getDaysInMonth(int year, int month) {
+    return DateTime(year, month + 1, 0).day;
+  }
+
   static String getAdjacentIsoDate(String isoDate, int daysToAdd) {
     try {
       final date = isoFormat.parse(isoDate);
@@ -55,45 +59,6 @@ class AppDateUtils {
     return getDaysDifferenceFromToday(targetIsoDate) < 0;
   }
 
-  /// Phase 6.7: 10-Day Billing Periods
-  /// Period 1: 1-10
-  /// Period 2: 11-20
-  /// Period 3: 21-End of month
-  static Map<String, dynamic> getBillingPeriodForDate(DateTime date) {
-    final year = date.year;
-    final month = date.month;
-    final day = date.day;
-
-    DateTime start;
-    DateTime end;
-    int periodNumber;
-
-    if (day <= 10) {
-      start = DateTime(year, month, 1);
-      end = DateTime(year, month, 10);
-      periodNumber = 1;
-    } else if (day <= 20) {
-      start = DateTime(year, month, 11);
-      end = DateTime(year, month, 20);
-      periodNumber = 2;
-    } else {
-      start = DateTime(year, month, 21);
-      // Last day of month
-      end = DateTime(year, month + 1, 0);
-      periodNumber = 3;
-    }
-
-    return {
-      'startDate': start,
-      'endDate': end,
-      'periodNumber': periodNumber,
-    };
-  }
-
-  static Map<String, dynamic> getCurrentBillingPeriod() {
-    return getBillingPeriodForDate(DateTime.now());
-  }
-
   static String formatRangeDisplay(DateTime start, DateTime end) {
     final fmtDayMonth = DateFormat('d MMM');
     final fmtFull = DateFormat('d MMM yyyy');
@@ -118,7 +83,6 @@ class AppDateUtils {
     }
   }
 
-  // Terminology updated: formatPeriodRangeDisplay
   static String formatPeriodRangeDisplay(String startIso, String endIso) {
     try {
       final startDate = isoFormat.parse(startIso);
@@ -127,5 +91,9 @@ class AppDateUtils {
     } catch (e) {
       return '$startIso - $endIso';
     }
+  }
+
+  static bool isSameDay(DateTime d1, DateTime d2) {
+    return d1.year == d2.year && d1.month == d2.month && d1.day == d2.day;
   }
 }
