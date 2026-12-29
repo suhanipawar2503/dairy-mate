@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
@@ -20,6 +21,8 @@ class _MilkScreenState extends State<MilkScreen> {
   final FocusNode _cowDayFocusNode = FocusNode();
 
   DateTime _selectedDate = DateTime.now();
+  DateTime _missingEntriesMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  
   final _cowDayController = TextEditingController();
   final _cowNightController = TextEditingController();
   final _buffaloDayController = TextEditingController();
@@ -27,13 +30,31 @@ class _MilkScreenState extends State<MilkScreen> {
 
   bool _isEditing = false;
   String? _editingId;
+  bool _showAllRecords = false;
+  static const int _recentRecordsLimit = 7;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadRecordForDate(_selectedDate);
+      final provider = Provider.of<DairyProvider>(context, listen: false);
+      if (provider.pendingMilkDate != null) {
+        _loadRecordForDate(provider.pendingMilkDate!, shouldScrollAndFocus: true);
+        provider.clearPendingMilkDate();
+      } else {
+        _loadRecordForDate(_selectedDate);
+      }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final provider = Provider.of<DairyProvider>(context, listen: false);
+    if (provider.pendingMilkDate != null) {
+      _loadRecordForDate(provider.pendingMilkDate!, shouldScrollAndFocus: true);
+      provider.clearPendingMilkDate();
+    }
   }
 
   @override
@@ -81,11 +102,13 @@ class _MilkScreenState extends State<MilkScreen> {
     });
 
     if (shouldScrollAndFocus) {
-      _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+      }
       _cowDayFocusNode.requestFocus();
     }
   }
@@ -143,13 +166,18 @@ class _MilkScreenState extends State<MilkScreen> {
       }
     }
 
-    await provider.refreshAll();
-
-    setState(() {
-      _isEditing = false;
-      _editingId = null;
-    });
-    _loadRecordForDate(DateTime.now());
+    if (mounted) {
+      setState(() {
+        _isEditing = false;
+        _editingId = null;
+        _cowDayController.clear();
+        _cowNightController.clear();
+        _buffaloDayController.clear();
+        _buffaloNightController.clear();
+        _selectedDate = DateTime.now();
+      });
+      _loadRecordForDate(_selectedDate);
+    }
   }
 
   void _showSuccessFeedback(String message) {
@@ -226,41 +254,69 @@ class _MilkScreenState extends State<MilkScreen> {
               _buildSectionLabel(context, 'Entry Details'),
               const SizedBox(height: 12),
               _buildEntryFormCard(context),
+
+              const SizedBox(height: 32),
+              _buildSectionLabel(context, 'Missing Monthly Gaps'),
+              const SizedBox(height: 12),
+              _buildMonthlyGapsCard(context, provider),
               
               const SizedBox(height: 32),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildSectionLabel(context, 'Recent Records'),
+                  _buildSectionLabel(
+                    context,
+                    _showAllRecords
+                        ? 'All Records (${provider.milkRecords.length})'
+                        : 'Recent Records',
+                  ),
                   TextButton(
-                    onPressed: () => provider.setMilkFilter(MilkFilter.thisMonth),
-                    child: const Text('View All'),
+                    onPressed: () {
+                      setState(() {
+                        _showAllRecords = !_showAllRecords;
+                      });
+                      if (_showAllRecords) {
+                        provider.setMilkFilter(MilkFilter.all);
+                      }
+                    },
+                    child: Text(
+                      _showAllRecords
+                          ? 'Show Recent'
+                          : 'View All (${provider.milkRecords.length})',
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              if (provider.milkRecords.isEmpty)
-                _buildEmptyState(context)
-              else
-                ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: provider.milkRecords.take(10).length,
-                  itemBuilder: (context, index) {
-                    final record = provider.milkRecords[index];
-                    return MilkHistoryItem(
-                      record: record,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => MilkRecordDetailsScreen(record: record),
-                          ),
-                        ).then((_) => _loadRecordForDate(_selectedDate));
-                      },
-                    );
-                  },
-                ),
+              Builder(
+                builder: (context) {
+                  final records = _showAllRecords
+                      ? provider.milkRecords
+                      : provider.filteredMilkRecords.take(_recentRecordsLimit).toList();
+                  if (records.isEmpty) {
+                    return _buildEmptyState(context);
+                  }
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: records.length,
+                    itemBuilder: (context, index) {
+                      final record = records[index];
+                      return MilkHistoryItem(
+                        record: record,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => MilkRecordDetailsScreen(record: record),
+                            ),
+                          ).then((_) => _loadRecordForDate(_selectedDate));
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
               const SizedBox(height: 40),
             ],
           ),
@@ -370,6 +426,120 @@ class _MilkScreenState extends State<MilkScreen> {
               elevation: 0,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMonthlyGapsCard(BuildContext context, DairyProvider provider) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final missingDates = provider.getMissingMilkDatesForMonth(_missingEntriesMonth);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    onPressed: () {
+                      setState(() {
+                        _missingEntriesMonth = DateTime(_missingEntriesMonth.year, _missingEntriesMonth.month - 1);
+                      });
+                    },
+                  ),
+                  Text(
+                    DateFormat('MMMM yyyy').format(_missingEntriesMonth),
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    onPressed: () {
+                      setState(() {
+                        _missingEntriesMonth = DateTime(_missingEntriesMonth.year, _missingEntriesMonth.month + 1);
+                      });
+                    },
+                  ),
+                ],
+              ),
+              if (missingDates.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: colorScheme.error.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    "${missingDates.length} Gaps",
+                    style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.error),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (missingDates.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Column(
+                children: [
+                  Icon(Icons.check_circle_outline_rounded, color: Colors.green.withValues(alpha: 0.5), size: 40),
+                  const SizedBox(height: 8),
+                  Text('All entries complete for this month!', style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            )
+          else
+            SizedBox(
+              height: 90,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: missingDates.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final date = missingDates[index];
+                  return InkWell(
+                    onTap: () => _loadRecordForDate(date, shouldScrollAndFocus: true),
+                    child: Container(
+                      width: 100,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            DateFormat('dd MMM').format(date),
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            "ADD",
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

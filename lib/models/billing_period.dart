@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'package:dairymate/models/milk_record.dart';
+import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 enum BillStatus { draft, finalized }
+
+enum PaymentStatus { unpaid, partiallyPaid, paid, overpaid }
 
 class BillingPeriod {
   final String id;
@@ -23,6 +26,7 @@ class BillingPeriod {
   final double cowAmount;
   final double buffaloAmount;
   final double totalAmount;
+  final double paidAmount;
 
   final List<MilkRecord> dailyRecords;
   final DateTime createdAt;
@@ -43,6 +47,7 @@ class BillingPeriod {
     required this.cowAmount,
     required this.buffaloAmount,
     required this.totalAmount,
+    this.paidAmount = 0.0,
     this.dailyRecords = const [],
     this.status = BillStatus.draft,
     DateTime? createdAt,
@@ -51,6 +56,23 @@ class BillingPeriod {
   double get totalMilk => cowQuantity + buffaloQuantity;
 
   bool get isDraft => status == BillStatus.draft;
+
+  // ONE SOURCE OF TRUTH FOR PAYMENT CALCULATIONS (via CalculationService)
+  
+  PaymentResult get _paymentResult => CalculationService.calculatePaymentResult(totalAmount, paidAmount);
+
+  double get pendingAmount => _paymentResult.pending;
+  double get overpaidAmount => _paymentResult.overpayment;
+  PaymentStatus get paymentStatus => _paymentResult.status;
+
+  String get paymentStatusLabel {
+    switch (paymentStatus) {
+      case PaymentStatus.paid: return 'PAID';
+      case PaymentStatus.overpaid: return 'OVERPAID';
+      case PaymentStatus.partiallyPaid: return 'PARTIAL';
+      case PaymentStatus.unpaid: return 'UNPAID';
+    }
+  }
 
   BillingPeriod copyWith({
     String? id,
@@ -67,6 +89,7 @@ class BillingPeriod {
     double? cowAmount,
     double? buffaloAmount,
     double? totalAmount,
+    double? paidAmount,
     List<MilkRecord>? dailyRecords,
     BillStatus? status,
     DateTime? createdAt,
@@ -86,6 +109,7 @@ class BillingPeriod {
       cowAmount: cowAmount ?? this.cowAmount,
       buffaloAmount: buffaloAmount ?? this.buffaloAmount,
       totalAmount: totalAmount ?? this.totalAmount,
+      paidAmount: paidAmount ?? this.paidAmount,
       dailyRecords: dailyRecords ?? this.dailyRecords,
       status: status ?? this.status,
       createdAt: createdAt ?? this.createdAt,
@@ -108,6 +132,7 @@ class BillingPeriod {
       'cow_amount': cowAmount,
       'buffalo_amount': buffaloAmount,
       'total_amount': totalAmount,
+      'paid_amount': paidAmount,
       'daily_records': jsonEncode(dailyRecords.map((r) => r.toMap()).toList()),
       'status': status.name,
       'created_at': createdAt.toIso8601String(),
@@ -117,28 +142,31 @@ class BillingPeriod {
   factory BillingPeriod.fromMap(Map<String, dynamic> map) {
     List<MilkRecord> dailyRecs = [];
     if (map['daily_records'] != null) {
-      final decoded = jsonDecode(map['daily_records']) as List;
-      dailyRecs = decoded.map((r) => MilkRecord.fromMap(r)).toList();
+      try {
+        final decoded = jsonDecode(map['daily_records']) as List;
+        dailyRecs = decoded.map((r) => MilkRecord.fromMap(r)).toList();
+      } catch (_) {}
     }
 
     return BillingPeriod(
-      id: map['id'],
-      startDate: DateTime.parse(map['start_date']),
-      endDate: DateTime.parse(map['end_date']),
-      cowDayQuantity: (map['cow_day_quantity'] as num).toDouble(),
-      cowNightQuantity: (map['cow_night_quantity'] as num).toDouble(),
-      cowQuantity: (map['cow_quantity'] as num).toDouble(),
-      buffaloDayQuantity: (map['buffalo_day_quantity'] as num).toDouble(),
-      buffaloNightQuantity: (map['buffalo_night_quantity'] as num).toDouble(),
-      buffaloQuantity: (map['buffalo_quantity'] as num).toDouble(),
-      cowRate: (map['cow_rate'] as num).toDouble(),
-      buffaloRate: (map['buffalo_rate'] as num).toDouble(),
-      cowAmount: (map['cow_amount'] as num).toDouble(),
-      buffaloAmount: (map['buffalo_amount'] as num).toDouble(),
-      totalAmount: (map['total_amount'] as num).toDouble(),
+      id: map['id'] ?? '',
+      startDate: DateTime.parse(map['start_date'] ?? DateTime.now().toIso8601String()),
+      endDate: DateTime.parse(map['end_date'] ?? DateTime.now().toIso8601String()),
+      cowDayQuantity: (map['cow_day_quantity'] as num?)?.toDouble() ?? 0.0,
+      cowNightQuantity: (map['cow_night_quantity'] as num?)?.toDouble() ?? 0.0,
+      cowQuantity: (map['cow_quantity'] as num?)?.toDouble() ?? 0.0,
+      buffaloDayQuantity: (map['buffalo_day_quantity'] as num?)?.toDouble() ?? 0.0,
+      buffaloNightQuantity: (map['buffalo_night_quantity'] as num?)?.toDouble() ?? 0.0,
+      buffaloQuantity: (map['buffalo_quantity'] as num?)?.toDouble() ?? 0.0,
+      cowRate: (map['cow_rate'] as num?)?.toDouble() ?? 0.0,
+      buffaloRate: (map['buffalo_rate'] as num?)?.toDouble() ?? 0.0,
+      cowAmount: (map['cow_amount'] as num?)?.toDouble() ?? 0.0,
+      buffaloAmount: (map['buffalo_amount'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (map['total_amount'] as num?)?.toDouble() ?? 0.0,
+      paidAmount: (map['paid_amount'] as num?)?.toDouble() ?? 0.0,
       dailyRecords: dailyRecs,
       status: BillStatus.values.byName(map['status'] ?? 'draft'),
-      createdAt: DateTime.parse(map['created_at']),
+      createdAt: DateTime.parse(map['created_at'] ?? DateTime.now().toIso8601String()),
     );
   }
 }

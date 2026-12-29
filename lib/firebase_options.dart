@@ -56,7 +56,6 @@ class DefaultFirebaseOptions {
     projectId: 'dairymate-f2d2e',
     storageBucket: 'dairymate-f2d2e.firebasestorage.app',
   );
-
   static const FirebaseOptions windows = FirebaseOptions(
     apiKey: 'AIzaSyAG81FBLF0_pWR0HEvULErNfmNpi8gD7IQ',
     appId: '1:322619602840:web:65749475f3dcdedcb41ded',

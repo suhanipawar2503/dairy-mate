@@ -4,6 +4,7 @@ import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
+import 'package:dairymate/models/payment.dart';
 import 'package:dairymate/repositories/dairy_repository.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
@@ -11,11 +12,8 @@ class FirebaseDairyRepository implements DairyRepository {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  /// Returns the current authenticated user's UID.
-  /// This is the primary security boundary for all Firestore queries.
   String get _uid => _auth.currentUser?.uid ?? '';
 
-  /// Scopes all operations to the 'users/{uid}' document.
   DocumentReference get _userDoc => _db.collection('users').doc(_uid);
 
   CollectionReference get _milkRef => _userDoc.collection('milk_records');
@@ -77,7 +75,6 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> updateMilkRecord(MilkRecord record) async {
     if (_uid.isEmpty) return;
-    // Use set with merge to ensure document is created if missing and updated if present.
     await _milkRef.doc(record.id).set(record.toMap(), SetOptions(merge: true));
   }
 
@@ -110,16 +107,22 @@ class FirebaseDairyRepository implements DairyRepository {
     
     final batch = _db.batch();
 
-    Future<void> deleteCollection(CollectionReference ref) async {
+    Future<void> deleteCollectionRecursive(CollectionReference ref) async {
       final snapshot = await ref.get();
       for (final doc in snapshot.docs) {
+        if (ref.path.contains('billing_periods')) {
+          final payments = await doc.reference.collection('payments').get();
+          for (var p in payments.docs) {
+            batch.delete(p.reference);
+          }
+        }
         batch.delete(doc.reference);
       }
     }
 
-    await deleteCollection(_milkRef);
-    await deleteCollection(_breedingRef);
-    await deleteCollection(_billingRef);
+    await deleteCollectionRecursive(_milkRef);
+    await deleteCollectionRecursive(_breedingRef);
+    await deleteCollectionRecursive(_billingRef);
 
     await batch.commit();
   }
@@ -213,22 +216,81 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> saveBillingPeriod(BillingPeriod period) async {
     if (_uid.isEmpty) return;
-    // For set(), toMap() handles everything including status and totals.
+    // We only save the stable fields: id, startDate, endDate, rates, status, createdAt.
+    // Milk totals and paid amount are calculated dynamically in the provider.
     await _billingRef.doc(period.id).set(period.toMap());
   }
 
   @override
   Future<void> updateBillingPeriodRates(BillingPeriod period) async {
     if (_uid.isEmpty) return;
-    // Use set with merge to ensure document is created if missing and updated if present.
     await _billingRef.doc(period.id).set(period.toMap(), SetOptions(merge: true));
   }
 
   @override
   Future<void> deleteBillingPeriod(String id) async {
     if (_uid.isEmpty) return;
-    // Permanently deletes the document from Firestore.
-    await _billingRef.doc(id).delete();
+    
+    final payments = await _billingRef.doc(id).collection('payments').get();
+    final batch = _db.batch();
+    for (var doc in payments.docs) {
+      batch.delete(doc.reference);
+    }
+    batch.delete(_billingRef.doc(id));
+    await batch.commit();
+  }
+
+  // --- PAYMENTS ---
+  @override
+  Future<List<Payment>> getPayments(String billId) async {
+    if (_uid.isEmpty) return [];
+    final snapshot = await _billingRef.doc(billId).collection('payments').orderBy('date', descending: true).get();
+    return snapshot.docs
+        .map((doc) => Payment.fromMap(doc.data()))
+        .toList();
+  }
+
+  @override
+  Stream<List<Payment>> watchPayments(String billId) {
+    if (_uid.isEmpty) return Stream.value([]);
+    return _billingRef.doc(billId).collection('payments').orderBy('date', descending: true).snapshots().map((snapshot) =>
+        snapshot.docs.map((doc) => Payment.fromMap(doc.data())).toList());
+  }
+
+  @override
+  Future<List<Payment>> getAllPayments() async {
+    if (_uid.isEmpty) return [];
+    final snapshot = await _db.collectionGroup('payments')
+        .where('bill_id', isGreaterThanOrEqualTo: 'BILL_')
+        .get();
+    return snapshot.docs.map((doc) => Payment.fromMap(doc.data())).toList();
+  }
+
+  @override
+  Stream<List<Payment>> watchAllPayments() {
+    if (_uid.isEmpty) return Stream.value([]);
+    return _db.collectionGroup('payments')
+        .where('bill_id', isGreaterThanOrEqualTo: 'BILL_')
+        .snapshots().map((snapshot) =>
+        snapshot.docs.map((doc) => Payment.fromMap(doc.data())).toList());
+  }
+
+  @override
+  Future<void> addPayment(Payment payment) async {
+    if (_uid.isEmpty) return;
+    await _billingRef.doc(payment.billId).collection('payments').doc(payment.id).set(payment.toMap());
+  }
+
+  @override
+  Future<void> updatePayment(Payment payment) async {
+    if (_uid.isEmpty) return;
+    await _billingRef.doc(payment.billId).collection('payments').doc(payment.id).update(payment.toMap());
+  }
+
+  @override
+  Future<void> deletePayment(String paymentId, String billId) async {
+    if (_uid.isEmpty) return;
+    await _billingRef.doc(billId).collection('payments').doc(paymentId).delete();
   }
 
   // --- SETTINGS ---

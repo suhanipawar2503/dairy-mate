@@ -81,6 +81,10 @@ class HomeScreen extends StatelessWidget {
                   _buildWelcomeHeader(context, provider.userName),
                   const SizedBox(height: 24),
                   _buildTodayMilkCard(context, todayRecord, provider),
+                  if (provider.missingMilkDatesCurrentPeriod.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    _buildMissingEntriesCard(context, provider),
+                  ],
                   const SizedBox(height: 24),
                   _buildMonthlyBillingDashboard(context, overview, provider),
                   const SizedBox(height: 16),
@@ -223,19 +227,107 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildMissingEntriesCard(BuildContext context, DairyProvider provider) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final missingDates = provider.missingMilkDatesCurrentPeriod;
+
+    return DashboardCard(
+      color: colorScheme.errorContainer.withValues(alpha: 0.15),
+      padding: 20,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "Missing This Period",
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w900,
+                  color: colorScheme.error,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colorScheme.error,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  "${missingDates.length}",
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    color: colorScheme.onError,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 100,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: missingDates.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final date = missingDates[index];
+                return Container(
+                  width: 120,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: colorScheme.error.withValues(alpha: 0.2)),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        DateFormat('dd MMM').format(date),
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: () => provider.setPendingMilkDate(date),
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(
+                          "ADD ENTRY",
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMonthlyBillingDashboard(BuildContext context, Map<String, dynamic> overview, DairyProvider provider) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final now = DateTime.now();
     
-    final totalAmount = overview['totalAmount'] as double;
-    final totalMilk = overview['totalMilk'] as double;
+    final totalAmount = (overview['totalAmount'] as num).toDouble();
+    final totalMilk = (overview['totalMilk'] as num).toDouble();
     final activeDays = overview['activeDays'] as int;
     final daysInMonth = CalculationService.getDaysInMonth(now.year, now.month);
     
-    final draft = overview['draft'] as BillingPeriod?;
-    final pendingAmount = draft?.totalAmount ?? 0.0;
-    final finalizedAmount = totalAmount - pendingAmount;
+    final totalPaid = (overview['totalPaid'] as num).toDouble();
+    final totalPending = (overview['totalPending'] as num).toDouble();
 
     final avgDailyRevenue = activeDays > 0 ? totalAmount / activeDays : 0.0;
     final projectedRevenue = avgDailyRevenue * daysInMonth;
@@ -278,8 +370,8 @@ class HomeScreen extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _buildBigStat(context, "SETTLED", AppDateUtils.formatCurrency(finalizedAmount), Colors.green),
-              _buildBigStat(context, "ESTIMATED", AppDateUtils.formatCurrency(pendingAmount), Colors.blue, crossAxisAlignment: CrossAxisAlignment.end),
+              _buildBigStat(context, "COLLECTED", AppDateUtils.formatCurrency(totalPaid), Colors.green),
+              _buildBigStat(context, "PENDING", AppDateUtils.formatCurrency(totalPending), Colors.orange, crossAxisAlignment: CrossAxisAlignment.end),
             ],
           ),
           
@@ -313,7 +405,7 @@ class HomeScreen extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(
-                  value: projectedRevenue > 0 ? finalizedAmount / projectedRevenue : 0,
+                  value: projectedRevenue > 0 ? totalPaid / projectedRevenue : 0,
                   backgroundColor: Colors.transparent,
                   valueColor: const AlwaysStoppedAnimation<Color>(Colors.green),
                   minHeight: 8,
@@ -336,9 +428,9 @@ class HomeScreen extends StatelessWidget {
               ),
               Row(
                 children: [
-                  _buildCompactTag(context, "🐄", overview['cowMilk'], Colors.brown.shade300),
+                  _buildCompactTag(context, "🐄", (overview['cowMilk'] as num).toDouble(), Colors.brown.shade300),
                   const SizedBox(width: 8),
-                  _buildCompactTag(context, "🐃", overview['buffaloMilk'], Colors.blueGrey.shade300),
+                  _buildCompactTag(context, "🐃", (overview['buffaloMilk'] as num).toDouble(), Colors.blueGrey.shade300),
                 ],
               ),
             ],
@@ -351,7 +443,7 @@ class HomeScreen extends StatelessWidget {
   Widget _buildBigStat(BuildContext context, String label, String value, Color color, {CrossAxisAlignment crossAxisAlignment = CrossAxisAlignment.start}) {
     final theme = Theme.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: crossAxisAlignment,
       children: [
         Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
         const SizedBox(height: 2),

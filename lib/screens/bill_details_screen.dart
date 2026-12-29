@@ -3,15 +3,24 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/milk_record.dart';
+import 'package:dairymate/models/payment.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/widgets/generate_bill_dialog.dart';
+import 'package:dairymate/widgets/record_payment_dialog.dart';
 
-class BillDetailsScreen extends StatelessWidget {
+class BillDetailsScreen extends StatefulWidget {
   final BillingPeriod bill;
 
   const BillDetailsScreen({super.key, required this.bill});
+
+  @override
+  State<BillDetailsScreen> createState() => _BillDetailsScreenState();
+}
+
+class _BillDetailsScreenState extends State<BillDetailsScreen> {
+  bool _isProcessing = false;
 
   Future<void> _recalculateBill(BuildContext context, BillingPeriod currentBill, {double? cowRate, double? buffaloRate}) async {
     final provider = Provider.of<DairyProvider>(context, listen: false);
@@ -69,34 +78,47 @@ class BillDetailsScreen extends StatelessWidget {
 
     if (!context.mounted) return;
 
-    final records = provider.milkRecords.where((r) {
-      final date = DateTime(r.date.year, r.date.month, r.date.day);
-      return !date.isBefore(currentBill.startDate) && !date.isAfter(currentBill.endDate);
-    }).toList();
+    setState(() => _isProcessing = true);
 
-    final updatedBill = CalculationService.calculatePeriodBill(
-      records: records,
-      startDate: currentBill.startDate,
-      endDate: currentBill.endDate,
-      cowRate: cowRate ?? currentBill.cowRate,
-      buffaloRate: buffaloRate ?? currentBill.buffaloRate,
-      status: currentBill.status,
-    ).copyWith(
-      id: currentBill.id,
-      createdAt: currentBill.createdAt,
-    );
+    try {
+      final records = provider.milkRecords.where((r) {
+        final date = DateTime(r.date.year, r.date.month, r.date.day);
+        return !date.isBefore(currentBill.startDate) && !date.isAfter(currentBill.endDate);
+      }).toList();
 
-    await provider.saveBillingPeriod(updatedBill);
-    
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(cowRate != null || buffaloRate != null 
-              ? 'Bill updated with new rates.' 
-              : 'Bill recalculated using its stored records.'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      final updatedBill = CalculationService.calculatePeriodBill(
+        records: records,
+        startDate: currentBill.startDate,
+        endDate: currentBill.endDate,
+        cowRate: cowRate ?? currentBill.cowRate,
+        buffaloRate: buffaloRate ?? currentBill.buffaloRate,
+        status: currentBill.status,
+        paidAmount: currentBill.paidAmount,
+      ).copyWith(
+        id: currentBill.id,
+        createdAt: currentBill.createdAt,
       );
+
+      await provider.saveBillingPeriod(updatedBill);
+      
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(cowRate != null || buffaloRate != null 
+                ? 'Bill updated with new rates.' 
+                : 'Bill recalculated successfully.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: colorScheme.error, behavior: SnackBarBehavior.floating),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
@@ -122,6 +144,69 @@ class BillDetailsScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _recordPayment(BuildContext context, BillingPeriod currentBill) async {
+    final payment = await showDialog<Payment>(
+      context: context,
+      builder: (context) => RecordPaymentDialog(
+        billId: currentBill.id,
+        totalAmount: currentBill.totalAmount,
+        alreadyPaid: currentBill.paidAmount,
+      ),
+    );
+
+    if (payment != null && context.mounted) {
+      setState(() => _isProcessing = true);
+      try {
+        await Provider.of<DairyProvider>(context, listen: false).addPayment(payment);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Payment recorded successfully.'), behavior: SnackBarBehavior.floating),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to record payment: $e'), backgroundColor: Theme.of(context).colorScheme.error, behavior: SnackBarBehavior.floating),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+    }
+  }
+
+  Future<void> _editPayment(BuildContext context, BillingPeriod currentBill, Payment existingPayment) async {
+    final payment = await showDialog<Payment>(
+      context: context,
+      builder: (context) => RecordPaymentDialog(
+        billId: currentBill.id,
+        totalAmount: currentBill.totalAmount,
+        alreadyPaid: currentBill.paidAmount,
+        initialPayment: existingPayment,
+      ),
+    );
+
+    if (payment != null && context.mounted) {
+      setState(() => _isProcessing = true);
+      try {
+        await Provider.of<DairyProvider>(context, listen: false).updatePayment(payment);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Payment updated successfully.'), behavior: SnackBarBehavior.floating),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to update payment: $e'), backgroundColor: Theme.of(context).colorScheme.error, behavior: SnackBarBehavior.floating),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -129,10 +214,13 @@ class BillDetailsScreen extends StatelessWidget {
 
     return Consumer<DairyProvider>(
       builder: (context, provider, child) {
-        final currentBill = provider.billingPeriods.firstWhere(
-          (b) => b.id == bill.id,
-          orElse: () => bill,
+        // Source of Truth: Base bill data + current records + current payments
+        final baseBill = provider.billingPeriods.firstWhere(
+          (b) => b.id == widget.bill.id,
+          orElse: () => widget.bill,
         );
+
+        final currentBill = provider.getComputedBill(baseBill);
 
         final dailyRecords = List<MilkRecord>.from(currentBill.dailyRecords)
           ..sort((a, b) => b.date.compareTo(a.date));
@@ -144,31 +232,38 @@ class BillDetailsScreen extends StatelessWidget {
             centerTitle: true,
             actions: [
               IconButton(
-                onPressed: () => _recalculateBill(context, currentBill),
+                onPressed: _isProcessing ? null : () => _recalculateBill(context, currentBill),
                 icon: const Icon(Icons.refresh_rounded),
                 tooltip: 'Recalculate',
               ),
               IconButton(
-                onPressed: () => _showEditRatesDialog(context, currentBill),
+                onPressed: _isProcessing ? null : () => _showEditRatesDialog(context, currentBill),
                 icon: const Icon(Icons.edit_rounded),
                 tooltip: 'Edit Rates',
               ),
             ],
           ),
-          body: provider.isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : SingleChildScrollView(
+          body: Stack(
+            children: [
+              RefreshIndicator(
+                onRefresh: () => provider.backgroundRefresh(),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _buildHeroHeader(context, currentBill),
                       const SizedBox(height: 24),
+                      _buildPaymentStatusSection(context, currentBill),
+                      const SizedBox(height: 24),
                       _buildRatesSection(context, currentBill),
                       const SizedBox(height: 24),
                       _buildAnimalProductionBreakdown(context, currentBill),
                       const SizedBox(height: 24),
                       _buildGrandTotalHero(context, currentBill),
+                      const SizedBox(height: 32),
+                      _buildPaymentHistorySection(context, provider, currentBill),
                       const SizedBox(height: 32),
                       Row(
                         children: [
@@ -198,6 +293,23 @@ class BillDetailsScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
+              if (_isProcessing)
+                Container(
+                  color: Colors.black26,
+                  child: const Center(child: CircularProgressIndicator()),
+                ),
+            ],
+          ),
+          floatingActionButton: currentBill.status == BillStatus.finalized && !_isProcessing
+              ? FloatingActionButton.extended(
+                  onPressed: () => _recordPayment(context, currentBill),
+                  icon: const Icon(Icons.add_card_rounded),
+                  label: const Text('RECORD PAYMENT', style: TextStyle(fontWeight: FontWeight.bold)),
+                  backgroundColor: Colors.green,
+                  foregroundColor: Colors.white,
+                )
+              : null,
         );
       },
     );
@@ -249,6 +361,86 @@ class BillDetailsScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildPaymentStatusSection(BuildContext context, BillingPeriod bill) {
+    if (bill.status == BillStatus.draft) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final status = bill.paymentStatus;
+    
+    Color statusColor;
+    String statusText;
+    IconData statusIcon;
+
+    switch (status) {
+      case PaymentStatus.paid:
+        statusColor = Colors.green;
+        statusText = 'FULLY PAID';
+        statusIcon = Icons.check_circle_rounded;
+        break;
+      case PaymentStatus.overpaid:
+        statusColor = Colors.blue;
+        statusText = 'OVERPAID';
+        statusIcon = Icons.stars_rounded;
+        break;
+      case PaymentStatus.partiallyPaid:
+        statusColor = Colors.orange;
+        statusText = 'PARTIALLY PAID';
+        statusIcon = Icons.pending_rounded;
+        break;
+      case PaymentStatus.unpaid:
+        statusColor = Colors.red;
+        statusText = 'UNPAID';
+        statusIcon = Icons.error_outline_rounded;
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: statusColor.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: statusColor.withValues(alpha: 0.2), width: 1),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(statusIcon, color: statusColor, size: 24),
+              const SizedBox(width: 12),
+              Text(
+                statusText,
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: statusColor),
+              ),
+              const Spacer(),
+              if (status == PaymentStatus.overpaid)
+                Text(
+                  'Extra: ${AppDateUtils.formatCurrency(bill.overpaidAmount)}',
+                  style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold, color: statusColor),
+                )
+              else if (status != PaymentStatus.paid)
+                Text(
+                  'Due: ${AppDateUtils.formatCurrency(bill.pendingAmount)}',
+                  style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold, color: statusColor),
+                ),
+            ],
+          ),
+          if (status == PaymentStatus.partiallyPaid) ...[
+            const SizedBox(height: 16),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: bill.totalAmount > 0 ? bill.paidAmount / bill.totalAmount : 0,
+                backgroundColor: statusColor.withValues(alpha: 0.1),
+                valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                minHeight: 8,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildRatesSection(BuildContext context, BillingPeriod bill) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -285,7 +477,7 @@ class BillDetailsScreen extends StatelessWidget {
             ),
           ),
           IconButton.filledTonal(
-            onPressed: () => _showEditRatesDialog(context, bill),
+            onPressed: _isProcessing ? null : () => _showEditRatesDialog(context, bill),
             icon: const Icon(Icons.edit_rounded, size: 20),
             style: IconButton.styleFrom(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -424,6 +616,171 @@ class BillDetailsScreen extends StatelessWidget {
             'for ${AppDateUtils.formatQuantity(bill.totalMilk)} Liters Total',
             style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold, color: color.withValues(alpha: 0.7)),
           ),
+          if (isFinal) ...[
+            const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Divider(height: 1)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _buildMiniTotal(context, 'PAID', bill.paidAmount, Colors.green),
+                Container(width: 1, height: 30, color: colorScheme.outlineVariant),
+                _buildMiniTotal(
+                  context, 
+                  bill.paymentStatus == PaymentStatus.overpaid ? 'EXTRA' : 'DUE', 
+                  bill.paymentStatus == PaymentStatus.overpaid ? bill.overpaidAmount : bill.pendingAmount, 
+                  bill.paymentStatus == PaymentStatus.overpaid ? Colors.blue : Colors.red
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMiniTotal(BuildContext context, String label, double amount, Color color) {
+    return Column(
+      children: [
+        Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: color)),
+        Text(AppDateUtils.formatCurrency(amount), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: color)),
+      ],
+    );
+  }
+
+  Widget _buildPaymentHistorySection(BuildContext context, DairyProvider provider, BillingPeriod bill) {
+    if (bill.status == BillStatus.draft) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.history_rounded, size: 20),
+            const SizedBox(width: 8),
+            Text(
+              'PAYMENT HISTORY',
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.2,
+                color: colorScheme.outline,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        StreamBuilder<List<Payment>>(
+          stream: provider.watchPayments(bill.id),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Text('Error loading payments: ${snapshot.error}', style: TextStyle(color: colorScheme.error));
+            }
+            final payments = snapshot.data ?? [];
+            if (payments.isEmpty) {
+              return _buildEmptyState(context, 'No payments recorded yet.', Icons.payments_outlined);
+            }
+            return ListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: payments.length,
+              itemBuilder: (context, index) => _buildPaymentListItem(context, payments[index], provider, colorScheme, bill),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPaymentListItem(BuildContext context, Payment payment, DairyProvider provider, ColorScheme colorScheme, BillingPeriod bill) {
+    final theme = Theme.of(context);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), shape: BoxShape.circle),
+            child: const Icon(Icons.check_rounded, color: Colors.green, size: 16),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  AppDateUtils.formatCurrency(payment.amount),
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: Colors.green),
+                ),
+                Text(
+                  DateFormat('dd MMM yyyy').format(payment.date),
+                  style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                ),
+                if (payment.notes.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    payment.notes,
+                    style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _isProcessing ? null : () => _editPayment(context, bill, payment),
+            icon: Icon(Icons.edit_note_rounded, size: 24, color: colorScheme.primary),
+            tooltip: 'Edit',
+          ),
+          IconButton(
+            onPressed: _isProcessing ? null : () async {
+              final confirm = await _showDeleteConfirm(context);
+              if (confirm == true) {
+                setState(() => _isProcessing = true);
+                try {
+                  await provider.deletePayment(payment.id, payment.billId);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Payment deleted successfully.'), behavior: SnackBarBehavior.floating),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Failed to delete payment: $e'), backgroundColor: colorScheme.error, behavior: SnackBarBehavior.floating),
+                    );
+                  }
+                } finally {
+                  if (mounted) setState(() => _isProcessing = false);
+                }
+              }
+            },
+            icon: Icon(Icons.delete_outline_rounded, size: 20, color: colorScheme.error),
+            tooltip: 'Delete',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _showDeleteConfirm(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Payment?'),
+        content: const Text('This will remove the payment record and update the pending balance.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('DELETE', style: TextStyle(color: Colors.red))),
         ],
       ),
     );
@@ -491,6 +848,25 @@ class BillDetailsScreen extends StatelessWidget {
       ),
       child: const Center(
         child: Text('No daily records found for this period.', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context, String msg, IconData icon) {
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 32, color: theme.colorScheme.outline.withValues(alpha: 0.3)),
+          const SizedBox(height: 8),
+          Text(msg, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline, fontWeight: FontWeight.bold)),
+        ],
       ),
     );
   }

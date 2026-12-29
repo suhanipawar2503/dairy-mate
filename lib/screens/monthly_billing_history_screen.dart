@@ -21,9 +21,12 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     
-    final displayBills = bills ?? Provider.of<DairyProvider>(context)
+    final provider = Provider.of<DairyProvider>(context);
+    
+    final displayBills = bills ?? provider
         .billingPeriods
         .where((p) => p.status == BillStatus.finalized)
+        .map((b) => provider.getComputedBill(b))
         .toList();
     
     final displayTitle = monthYear ?? 'Billing History';
@@ -37,17 +40,20 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
         title: Text(displayTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
         centerTitle: true,
       ),
-      body: sortedBills.isEmpty
-          ? _buildEmptyState(context)
-          : ListView.builder(
-              itemCount: sortedBills.length,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              itemBuilder: (context, index) {
-                final bill = sortedBills[index];
-                final periodNum = CalculationService.getBillNumber(bill.startDate);
-                return _buildHistoryCard(context, bill, periodNum);
-              },
-            ),
+      body: RefreshIndicator(
+        onRefresh: () => provider.backgroundRefresh(),
+        child: sortedBills.isEmpty
+            ? _buildEmptyState(context)
+            : ListView.builder(
+                itemCount: sortedBills.length,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                itemBuilder: (context, index) {
+                  final bill = sortedBills[index];
+                  final periodNum = CalculationService.getBillNumber(bill.startDate);
+                  return _buildHistoryCard(context, bill, periodNum);
+                },
+              ),
+      ),
     );
   }
 
@@ -56,6 +62,27 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final range = '${DateFormat('d MMM').format(bill.startDate)} - ${DateFormat('d MMM').format(bill.endDate)}';
     final currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
+    
+    Color paymentColor;
+    String statusLabel;
+    switch (bill.paymentStatus) {
+      case PaymentStatus.paid:
+        paymentColor = Colors.green;
+        statusLabel = 'PAID';
+        break;
+      case PaymentStatus.overpaid:
+        paymentColor = Colors.blue;
+        statusLabel = 'EXTRA';
+        break;
+      case PaymentStatus.partiallyPaid:
+        paymentColor = Colors.orange;
+        statusLabel = 'PARTIAL';
+        break;
+      case PaymentStatus.unpaid:
+        paymentColor = Colors.red;
+        statusLabel = 'UNPAID';
+        break;
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -66,10 +93,14 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
-        onTap: () => Navigator.push(
-          context, 
-          MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: bill))
-        ),
+        onTap: () async {
+          final provider = Provider.of<DairyProvider>(context, listen: false);
+          await Navigator.push(
+            context, 
+            MaterialPageRoute(builder: (_) => BillDetailsScreen(bill: bill))
+          );
+          provider.backgroundRefresh();
+        },
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -77,20 +108,40 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'PERIOD #$num',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w900, 
-                        color: colorScheme.onPrimaryContainer,
-                        letterSpacing: 1.1,
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: colorScheme.primaryContainer.withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'PERIOD #$num',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w900, 
+                            color: colorScheme.onPrimaryContainer,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: paymentColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w900,
+                            color: paymentColor,
+                            fontSize: 9,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const Icon(Icons.arrow_forward_ios_rounded, size: 14),
                 ],
@@ -136,9 +187,25 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
                         currencyFormat.format(bill.totalAmount),
                         style: theme.textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w900,
-                          color: Colors.green,
+                          color: colorScheme.onSurface,
                         ),
                       ),
+                      if (bill.paymentStatus == PaymentStatus.overpaid)
+                        Text(
+                          'Extra: ${currencyFormat.format(bill.overpaidAmount)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: Colors.blue,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      else if (bill.paymentStatus != PaymentStatus.paid)
+                        Text(
+                          'Due: ${currencyFormat.format(bill.pendingAmount)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                     ],
                   ),
                 ],

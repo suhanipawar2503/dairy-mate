@@ -2,6 +2,7 @@ import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
+import 'package:dairymate/models/payment.dart';
 
 abstract class DairyRepository {
   // USER
@@ -33,6 +34,15 @@ abstract class DairyRepository {
   Future<void> saveBillingPeriod(BillingPeriod period);
   Future<void> updateBillingPeriodRates(BillingPeriod period);
   Future<void> deleteBillingPeriod(String id);
+
+  // PAYMENTS
+  Future<List<Payment>> getPayments(String billId);
+  Stream<List<Payment>> watchPayments(String billId);
+  Future<List<Payment>> getAllPayments();
+  Stream<List<Payment>> watchAllPayments();
+  Future<void> addPayment(Payment payment);
+  Future<void> updatePayment(Payment payment);
+  Future<void> deletePayment(String paymentId, String billId);
 
   // SETTINGS
   Future<AppSettings> getSettings();

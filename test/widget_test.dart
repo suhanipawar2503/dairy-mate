@@ -6,6 +6,7 @@ import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
+import 'package:dairymate/models/payment.dart';
 import 'package:dairymate/services/auth_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -37,6 +38,14 @@ class MockDairyRepository implements DairyRepository {
   @override Future<void> saveBillingPeriod(BillingPeriod period) async {}
   @override Future<void> updateBillingPeriodRates(BillingPeriod period) async {}
   @override Future<void> deleteBillingPeriod(String id) async {}
+
+  @override Future<List<Payment>> getPayments(String billId) async => [];
+  @override Stream<List<Payment>> watchPayments(String billId) => Stream.value([]);
+  @override Future<List<Payment>> getAllPayments() async => [];
+  @override Stream<List<Payment>> watchAllPayments() => Stream.value([]);
+  @override Future<void> addPayment(Payment payment) async {}
+  @override Future<void> updatePayment(Payment payment) async {}
+  @override Future<void> deletePayment(String paymentId, String billId) async {}
   
   @override Future<AppSettings> getSettings() async => AppSettings();
   @override Stream<AppSettings> watchSettings() => Stream.value(AppSettings());

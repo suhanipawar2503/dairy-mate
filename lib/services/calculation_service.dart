@@ -1,7 +1,9 @@
+import 'dart:math';
 import 'package:uuid/uuid.dart';
 import 'package:dairymate/models/milk_record.dart';
 import 'package:dairymate/models/billing_period.dart';
 import 'package:dairymate/models/app_settings.dart';
+import 'package:dairymate/models/payment.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 /// Representation of a standard billing period's boundaries.
@@ -47,6 +49,20 @@ class MilkStats {
   });
 }
 
+class PaymentResult {
+  final double totalPaid;
+  final double pending;
+  final double overpayment;
+  final PaymentStatus status;
+
+  PaymentResult({
+    required this.totalPaid,
+    required this.pending,
+    required this.overpayment,
+    required this.status,
+  });
+}
+
 class MonthlySummary {
   final double totalAmount;
   final double cowAmount;
@@ -54,6 +70,9 @@ class MonthlySummary {
   final double totalMilk;
   final double cowMilk;
   final double buffaloMilk;
+  final double paidAmount;
+  final double pendingAmount;
+  final double overpaidAmount;
 
   MonthlySummary({
     required this.totalAmount,
@@ -62,6 +81,9 @@ class MonthlySummary {
     required this.totalMilk,
     required this.cowMilk,
     required this.buffaloMilk,
+    required this.paidAmount,
+    required this.pendingAmount,
+    required this.overpaidAmount,
   });
 }
 
@@ -75,6 +97,7 @@ class CalculationService {
 
   static const int period1EndDay = 10;
   static const int period2EndDay = 20;
+  static const double _epsilon = 0.1; // ₹0.10 tolerance for rounding issues
 
   /// Returns the number of days in a given month.
   static int getDaysInMonth(int year, int month) => DateTime(year, month + 1, 0).day;
@@ -146,6 +169,7 @@ class CalculationService {
     required double buffaloRate,
     BillStatus status = BillStatus.draft,
     String? id,
+    double paidAmount = 0.0,
   }) {
     // Sort records chronologically
     final sortedRecords = List<MilkRecord>.from(records)..sort((a, b) => a.date.compareTo(b.date));
@@ -170,6 +194,7 @@ class CalculationService {
       cowAmount: cowAmount,
       buffaloAmount: buffaloAmount,
       totalAmount: cowAmount + buffaloAmount,
+      paidAmount: paidAmount,
       dailyRecords: sortedRecords,
       status: status,
     );
@@ -189,8 +214,8 @@ class CalculationService {
     );
   }
 
-  /// Recalculates a billing period's quantities using the latest records, keeping its current rates.
-  static BillingPeriod recalculateBillQuantities(BillingPeriod period, List<MilkRecord> records) {
+  /// Recalculates a billing period's quantities using the latest records, keeping its current rates and paid amount.
+  static BillingPeriod recalculateBillQuantities(BillingPeriod period, List<MilkRecord> records, {double? paidAmount}) {
     return calculatePeriodBill(
       records: records,
       startDate: period.startDate,
@@ -199,8 +224,40 @@ class CalculationService {
       buffaloRate: period.buffaloRate,
       status: period.status,
       id: period.id,
+      paidAmount: paidAmount ?? period.paidAmount,
     ).copyWith(
       createdAt: period.createdAt,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAYMENT CALCULATIONS (ONE SOURCE OF TRUTH)
+  // ---------------------------------------------------------------------------
+
+  static double calculateTotalPaid(List<Payment> payments) {
+    return payments.fold<double>(0, (sum, p) => sum + p.amount);
+  }
+
+  static PaymentResult calculatePaymentResult(double totalAmount, double paidAmount) {
+    final pending = max(0.0, totalAmount - paidAmount);
+    final overpayment = max(0.0, paidAmount - totalAmount);
+
+    PaymentStatus status;
+    if (paidAmount < _epsilon) {
+      status = PaymentStatus.unpaid;
+    } else if (paidAmount < totalAmount - _epsilon) {
+      status = PaymentStatus.partiallyPaid;
+    } else if (paidAmount > totalAmount + _epsilon) {
+      status = PaymentStatus.overpaid;
+    } else {
+      status = PaymentStatus.paid;
+    }
+
+    return PaymentResult(
+      totalPaid: paidAmount,
+      pending: pending,
+      overpayment: overpayment,
+      status: status,
     );
   }
 
@@ -272,6 +329,10 @@ class CalculationService {
     double cowMilk = liveDraft?.cowQuantity ?? 0.0;
     double buffaloMilk = liveDraft?.buffaloQuantity ?? 0.0;
 
+    double totalPaid = 0.0;
+    double totalPending = liveDraft?.totalAmount ?? 0.0;
+    double totalOverpaid = 0.0;
+
     for (var b in finalizedBills) {
       totalAmt += b.totalAmount;
       cowAmt += b.cowAmount;
@@ -280,6 +341,11 @@ class CalculationService {
       totalMilk += b.totalMilk;
       cowMilk += b.cowQuantity;
       buffaloMilk += b.buffaloQuantity;
+
+      final res = calculatePaymentResult(b.totalAmount, b.paidAmount);
+      totalPaid += res.totalPaid;
+      totalPending += res.pending;
+      totalOverpaid += res.overpayment;
     }
 
     return MonthlySummary(
@@ -289,6 +355,9 @@ class CalculationService {
       totalMilk: totalMilk,
       cowMilk: cowMilk,
       buffaloMilk: buffaloMilk,
+      paidAmount: totalPaid,
+      pendingAmount: totalPending,
+      overpaidAmount: totalOverpaid,
     );
   }
 

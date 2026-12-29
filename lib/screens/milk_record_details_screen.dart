@@ -68,6 +68,7 @@ class _MilkRecordDetailsScreenState extends State<MilkRecordDetailsScreen> {
 
     try {
       await provider.updateMilkRecord(updatedRecord);
+      await provider.refreshAll();
       
       if (mounted) {
         setState(() {
@@ -105,6 +106,7 @@ class _MilkRecordDetailsScreenState extends State<MilkRecordDetailsScreen> {
               final scaffoldMessenger = ScaffoldMessenger.of(context);
               
               await provider.deleteMilkRecord(record.id);
+              await provider.refreshAll();
               
               if (dialogContext.mounted) navigator.pop(); // Pop dialog
               navigator.pop(); // Return to Milk screen
