@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:dairymate/models/payment.dart';
+import 'package:dairymate/services/auth_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 class RecordPaymentDialog extends StatefulWidget {
@@ -200,15 +202,18 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
                     ElevatedButton(
                       onPressed: () {
                         if (_formKey.currentState!.validate()) {
+                          final userId = context.read<AuthService>().currentUid ?? '';
                           final payment = isEditing 
                             ? widget.initialPayment!.copyWith(
                                 amount: double.parse(_amountController.text),
                                 date: _selectedDate,
                                 notes: _notesController.text.trim(),
+                                userId: userId,
                               )
-                            : Payment(
+                            :Payment(
                                 id: const Uuid().v4(),
                                 billId: widget.billId,
+                                userId: userId,
                                 amount: double.parse(_amountController.text),
                                 date: _selectedDate,
                                 notes: _notesController.text.trim(),

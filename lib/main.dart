@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:dairymate/firebase_options.dart';
 import 'package:dairymate/screens/splash_screen.dart';
 import 'package:dairymate/theme/app_theme.dart';
@@ -41,8 +42,19 @@ class DairyMateApp extends StatelessWidget {
         Provider<AuthService>(
           create: (_) => authService ?? AuthService(),
         ),
-        ChangeNotifierProvider<DairyProvider>(
+        StreamProvider<User?>(
+          create: (context) => context.read<AuthService>().authStateChanges,
+          initialData: null,
+        ),
+        ChangeNotifierProxyProvider<User?, DairyProvider>(
           create: (_) => DairyProvider(repository ?? FirebaseDairyRepository()),
+          update: (_, user, previous) {
+            // Recreate the provider with the current UID to ensure data isolation
+            return DairyProvider(
+              repository ?? FirebaseDairyRepository(),
+              user?.uid ?? '',
+            );
+          },
         ),
       ],
       child: Consumer<DairyProvider>(

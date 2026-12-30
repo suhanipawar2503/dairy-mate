@@ -14,6 +14,7 @@ enum MilkFilter { today, thisPeriod, thisMonth, custom, all }
 
 class DairyProvider extends ChangeNotifier {
   final DairyRepository _repository;
+  final String _uid;
 
   StreamSubscription? _milkSub;
   StreamSubscription? _billingPeriodsSub;
@@ -22,7 +23,7 @@ class DairyProvider extends ChangeNotifier {
   StreamSubscription? _settingsSub;
   StreamSubscription? _userSub;
 
-  DairyProvider(this._repository) {
+  DairyProvider(this._repository, [this._uid = '']) {
     _init();
   }
 
@@ -622,6 +623,7 @@ class DairyProvider extends ChangeNotifier {
     final consolidated = Payment(
       id: deterministicId,
       billId: billId,
+      userId: _uid,
       amount: totalAmount,
       date: latestDate,
       notes: notesSet.join(", "),

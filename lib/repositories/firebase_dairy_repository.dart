@@ -216,8 +216,6 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> saveBillingPeriod(BillingPeriod period) async {
     if (_uid.isEmpty) return;
-    // We only save the stable fields: id, startDate, endDate, rates, status, createdAt.
-    // Milk totals and paid amount are calculated dynamically in the provider.
     await _billingRef.doc(period.id).set(period.toMap());
   }
 
@@ -260,8 +258,9 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<List<Payment>> getAllPayments() async {
     if (_uid.isEmpty) return [];
+    // Filtered by user_id to prevent cross-user data leakage
     final snapshot = await _db.collectionGroup('payments')
-        .where('bill_id', isGreaterThanOrEqualTo: 'BILL_')
+        .where('user_id', isEqualTo: _uid)
         .get();
     return snapshot.docs.map((doc) => Payment.fromMap(doc.data())).toList();
   }
@@ -269,8 +268,9 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Stream<List<Payment>> watchAllPayments() {
     if (_uid.isEmpty) return Stream.value([]);
+    // Filtered by user_id to prevent cross-user data leakage
     return _db.collectionGroup('payments')
-        .where('bill_id', isGreaterThanOrEqualTo: 'BILL_')
+        .where('user_id', isEqualTo: _uid)
         .snapshots().map((snapshot) =>
         snapshot.docs.map((doc) => Payment.fromMap(doc.data())).toList());
   }
@@ -278,7 +278,9 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> addPayment(Payment payment) async {
     if (_uid.isEmpty) return;
-    await _billingRef.doc(payment.billId).collection('payments').doc(payment.id).set(payment.toMap());
+    // Ensure the payment document includes the current user's ID
+    final paymentWithUser = payment.userId.isEmpty ? payment.copyWith(userId: _uid) : payment;
+    await _billingRef.doc(paymentWithUser.billId).collection('payments').doc(paymentWithUser.id).set(paymentWithUser.toMap());
   }
 
   @override
