@@ -22,10 +22,12 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     
     final provider = Provider.of<DairyProvider>(context);
+    final currentCycle = provider.settings.billingCycle;
     
+    // Filter bills by the current cycle type to avoid showing duplicates from different cycle settings
     final displayBills = bills ?? provider
         .billingPeriods
-        .where((p) => p.status == BillStatus.finalized)
+        .where((p) => p.status == BillStatus.finalized && p.id.contains(currentCycle))
         .map((b) => provider.getComputedBill(b))
         .toList();
     
@@ -49,15 +51,15 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
                 itemBuilder: (context, index) {
                   final bill = sortedBills[index];
-                  final periodNum = CalculationService.getBillNumber(bill.startDate);
-                  return _buildHistoryCard(context, bill, periodNum);
+                  final periodNum = CalculationService.getBillNumber(bill.startDate, currentCycle);
+                  return _buildHistoryCard(context, bill, periodNum, currentCycle);
                 },
               ),
       ),
     );
   }
 
-  Widget _buildHistoryCard(BuildContext context, BillingPeriod bill, int num) {
+  Widget _buildHistoryCard(BuildContext context, BillingPeriod bill, int num, String cycle) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final range = '${DateFormat('d MMM').format(bill.startDate)} - ${DateFormat('d MMM').format(bill.endDate)}';
@@ -79,6 +81,7 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
         statusLabel = 'PARTIAL';
         break;
       case PaymentStatus.unpaid:
+      default:
         paymentColor = Colors.red;
         statusLabel = 'UNPAID';
         break;

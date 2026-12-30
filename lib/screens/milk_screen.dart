@@ -196,7 +196,7 @@ class _MilkScreenState extends State<MilkScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final provider = Provider.of<DairyProvider>(context);
-    final stats = CalculationService.calculateMilkStats(provider.milkRecords);
+    final stats = CalculationService.calculateMilkStats(provider.milkRecords, provider.settings.billingCycle);
     
     return Scaffold(
       backgroundColor: colorScheme.surface,

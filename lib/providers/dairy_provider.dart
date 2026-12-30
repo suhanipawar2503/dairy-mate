@@ -193,7 +193,6 @@ class DairyProvider extends ChangeNotifier {
       (payments) {
         _allPayments = payments;
         
-        // Cleanup check: If multiple records exist for any bill, or records have non-deterministic IDs, trigger consolidation.
         bool needsConsolidation = false;
         final Set<String> billIds = {};
         for (var p in _allPayments) {
@@ -223,6 +222,8 @@ class DairyProvider extends ChangeNotifier {
     _settingsSub = _repository.watchSettings().listen(
       (settings) {
         _settings = settings;
+        _detectMissingMilkDates();
+        _syncHistoricalBills();
         notifyListeners();
       },
       onError: (e) => debugPrint("Settings Sub Error: $e"),
@@ -246,7 +247,7 @@ class DairyProvider extends ChangeNotifier {
   void _detectMissingMilkDates() {
     final now = DateTime.now();
     final todayNormalized = DateTime(now.year, now.month, now.day);
-    final currentPeriod = CalculationService.getBillingPeriodForDate(todayNormalized);
+    final currentPeriod = CalculationService.getBillingPeriodForDate(todayNormalized, _settings.billingCycle);
     _missingMilkDatesCurrentPeriod = _getMissingDatesInRange(currentPeriod.startDate, todayNormalized);
   }
 
@@ -283,9 +284,6 @@ class DairyProvider extends ChangeNotifier {
     return _getMissingDatesInRange(startOfMonth, endOfMonth);
   }
 
-  /// Synchronizes billing periods based on milk records.
-  /// Finalizes periods that are either historical (ended before today)
-  /// OR "complete" (all days in the period have milk records).
   Future<void> _syncHistoricalBills() async {
     if (_isSyncing) return;
     _isSyncing = true;
@@ -293,35 +291,28 @@ class DairyProvider extends ChangeNotifier {
       final now = DateTime.now();
       final todayNormalized = DateTime(now.year, now.month, now.day);
 
-      // Map existing finalized bills by their start date for safer lookup than ID
-      final Map<String, BillingPeriod> finalizedByStart = {
+      final Map<String, BillingPeriod> finalizedById = {
         for (var b in _billingPeriods.where((b) => b.status == BillStatus.finalized))
-          AppDateUtils.formatDateToIso(b.startDate): b
+          b.id: b
       };
 
-      // Identify all periods that have at least one milk record
       final Map<String, BillingPeriodBoundaries> potentialPeriods = {};
       for (final record in _milkRecords) {
-        final period = CalculationService.getBillingPeriodForDate(record.date);
+        final period = CalculationService.getBillingPeriodForDate(record.date, _settings.billingCycle);
         potentialPeriods[period.stableId] = period;
       }
       
       for (final boundaries in potentialPeriods.values) {
-        final startDateIso = AppDateUtils.formatDateToIso(boundaries.startDate);
-        
-        // Skip if this period is already finalized (checked by start date)
-        if (finalizedByStart.containsKey(startDateIso)) continue;
+        if (finalizedById.containsKey(boundaries.stableId)) continue;
 
         final periodRecords = _milkRecords.where((r) => boundaries.contains(r.date)).toList();
         if (periodRecords.isEmpty) continue;
 
         bool shouldFinalize = false;
         
-        // Condition 1: Period has ended (Historical)
         if (boundaries.endDate.isBefore(todayNormalized)) {
           shouldFinalize = true;
         } 
-        // Condition 2: Period is full (Automatic generation after all dates entered)
         else {
           final missing = _getMissingDatesInRange(
             boundaries.startDate, 
@@ -377,10 +368,9 @@ class DairyProvider extends ChangeNotifier {
   }
 
   BillingPeriod? get currentPeriodDraft {
-    final boundaries = CalculationService.getDraftBoundaries();
+    final boundaries = CalculationService.getDraftBoundaries(_settings.billingCycle);
     final isAlreadyFinalized = _billingPeriods.any((b) =>
-        b.status == BillStatus.finalized &&
-        AppDateUtils.isSameDay(b.startDate, boundaries.startDate));
+        b.status == BillStatus.finalized && b.id == boundaries.stableId);
     
     if (isAlreadyFinalized) return null;
 
@@ -415,7 +405,10 @@ class DairyProvider extends ChangeNotifier {
     final draft = isCurrent ? currentPeriodDraft : null;
     
     final finalizedMonthBills = _billingPeriods
-        .where((b) => b.status == BillStatus.finalized && b.startDate.year == month.year && b.startDate.month == month.month)
+        .where((b) => b.status == BillStatus.finalized && 
+                b.startDate.year == month.year && 
+                b.startDate.month == month.month &&
+                b.id.contains(_settings.billingCycle)) // Filter by current cycle type
         .map((b) => getComputedBill(b))
         .toList();
     
@@ -467,7 +460,7 @@ class DairyProvider extends ChangeNotifier {
       case MilkFilter.today:
         return _milkRecords.where((r) => AppDateUtils.isSameDay(r.date, today)).toList();
       case MilkFilter.thisPeriod:
-        final boundaries = CalculationService.getBillingPeriodForDate(today);
+        final boundaries = CalculationService.getBillingPeriodForDate(today, _settings.billingCycle);
         return _milkRecords.where((r) => boundaries.contains(r.date)).toList();
       case MilkFilter.thisMonth:
         return _milkRecords.where((r) => r.date.year == today.year && r.date.month == today.month).toList();
@@ -508,7 +501,6 @@ class DairyProvider extends ChangeNotifier {
 
   Stream<List<Payment>> watchPayments(String billId) => _repository.watchPayments(billId);
 
-  /// Automatically consolidates multiple payment records for the same bill into a single deterministic document.
   Future<void> _consolidateAllPayments() async {
     if (_isConsolidating || _allPayments.isEmpty) return;
     _isConsolidating = true;
@@ -519,7 +511,6 @@ class DairyProvider extends ChangeNotifier {
         final paymentsForBill = _allPayments.where((p) => p.billId == billId).toList();
         final deterministicId = 'pay_$billId';
         
-        // Merge if multiple records OR the only record has a random UUID
         if (paymentsForBill.length > 1 || (paymentsForBill.length == 1 && paymentsForBill.first.id != deterministicId)) {
           await _consolidatePaymentsForBill(billId);
         }
@@ -531,7 +522,6 @@ class DairyProvider extends ChangeNotifier {
 
   Future<void> addPayment(Payment payment) async {
     try {
-      // Append the new payment details into the consolidated single record
       await _consolidatePaymentsForBill(
         payment.billId, 
         incomingExtraAmount: payment.amount, 
@@ -547,7 +537,6 @@ class DairyProvider extends ChangeNotifier {
 
   Future<void> updatePayment(Payment payment) async {
     try {
-      // Treat the edited payment as the source of truth and merge any others into it
       await _consolidatePaymentsForBill(payment.billId, incomingUpdate: payment);
       await backgroundRefresh();
     } catch (e) {
@@ -556,7 +545,6 @@ class DairyProvider extends ChangeNotifier {
     }
   }
 
-  /// Robust helper to ensure only ONE payment record exists for a bill by merging all data into one deterministic ID.
   Future<void> _consolidatePaymentsForBill(
     String billId, {
     Payment? incomingUpdate,
@@ -566,14 +554,12 @@ class DairyProvider extends ChangeNotifier {
   }) async {
     final deterministicId = 'pay_$billId';
     
-    // Always fetch latest from DB to ensure accurate state before merging
     final currentInDb = await _repository.getPayments(billId);
 
     double totalAmount = 0;
     Set<String> notesSet = {};
     DateTime latestDate = DateTime(2000);
 
-    // 1. Incorporate incoming UI parameters (if any)
     if (incomingExtraAmount != null) {
       totalAmount += incomingExtraAmount;
     }
@@ -594,12 +580,9 @@ class DairyProvider extends ChangeNotifier {
       }
     }
 
-    // 2. Incorporate existing database records, merging them into our totals
     for (var p in currentInDb) {
-      // If we are currently "editing" a specific record (incomingUpdate), don't add its old database version to our sum
       if (incomingUpdate != null && p.id == incomingUpdate.id) continue;
       
-      // Prevent double counting deterministic doc if we already started with its potential extra amount
       if (p.id == deterministicId && incomingExtraAmount != null) {
          totalAmount += p.amount;
       } else if (p.id == deterministicId && incomingUpdate == null && incomingExtraAmount == null) {
@@ -609,13 +592,11 @@ class DairyProvider extends ChangeNotifier {
       }
 
       if (p.notes.trim().isNotEmpty) {
-        // Support splitting previously consolidated notes
         notesSet.addAll(p.notes.split(", ").map((e) => e.trim()).where((e) => e.isNotEmpty));
       }
       if (p.date.isAfter(latestDate)) latestDate = p.date;
     }
 
-    // Safety fallback for date
     if (latestDate.year < 2010) {
        latestDate = DateTime.now();
     }
@@ -629,10 +610,8 @@ class DairyProvider extends ChangeNotifier {
       notes: notesSet.join(", "),
     );
 
-    // Save/Overwrite the master document
     await _repository.addPayment(consolidated);
 
-    // Clean up: Delete all other payment documents for this bill that don't match our deterministic ID
     for (var p in currentInDb) {
       if (p.id != deterministicId) {
         await _repository.deletePayment(p.id, billId);
@@ -645,6 +624,11 @@ class DairyProvider extends ChangeNotifier {
   Future<void> updateSettings(AppSettings newSettings) async => await _repository.updateSettings(newSettings);
   Future<void> updateDefaultRates(double cowRate, double buffaloRate) async {
     final newSettings = _settings.copyWith(defaultCowRate: cowRate, defaultBuffaloRate: buffaloRate);
+    await _repository.updateSettings(newSettings);
+  }
+
+  Future<void> updateBillingCycle(String cycle) async {
+    final newSettings = _settings.copyWith(billingCycle: cycle);
     await _repository.updateSettings(newSettings);
   }
 

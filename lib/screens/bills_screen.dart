@@ -72,7 +72,6 @@ class _BillsScreenState extends State<BillsScreen> {
         final BillingPeriod? draft = overview['draft'] as BillingPeriod?;
         final bool isViewingCurrentMonth = _selectedMonth.year == now.year && _selectedMonth.month == now.month;
 
-        // Use period-specific data for main card when in current month, otherwise monthly summary
         final double displayMilk = isViewingCurrentMonth 
             ? (draft?.totalMilk ?? 0.0) 
             : (overview['totalMilk'] as num).toDouble();
@@ -94,14 +93,16 @@ class _BillsScreenState extends State<BillsScreen> {
 
         String? progressDisplay;
         if (isViewingCurrentMonth) {
-          final currentPeriod = CalculationService.getBillingPeriodForDate(now);
-          final elapsed = CalculationService.getDraftBoundaries().daysCount;
+          final currentPeriod = CalculationService.getBillingPeriodForDate(now, provider.settings.billingCycle);
+          final elapsed = CalculationService.getElapsedDaysInPeriod(provider.settings.billingCycle);
           progressDisplay = '$elapsed / ${currentPeriod.daysCount}d';
         }
 
-        // Compute filtered bills dynamically using provider.getComputedBill
         List<BillingPeriod> filteredBills = provider.billingPeriods.where((period) {
           if (period.status != BillStatus.finalized) return false;
+          
+          // CRITICAL: Only show bills that match the current cycle type to avoid duplicate overlapping bills
+          if (!period.id.contains(provider.settings.billingCycle)) return false;
 
           bool matchesFilter = true;
           switch (_activeFilter) {
@@ -157,6 +158,8 @@ class _BillsScreenState extends State<BillsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
               children: [
                 _buildMonthSelector(context),
+                const SizedBox(height: 16),
+                _buildCycleToggle(context, provider),
                 const SizedBox(height: 24),
 
                 AnimatedSwitcher(
@@ -164,7 +167,7 @@ class _BillsScreenState extends State<BillsScreen> {
                   child: (displayMilk == 0 && monthRecords.isEmpty && !isViewingCurrentMonth)
                       ? _buildEmptyState(context, "No records for this month.", Icons.calendar_today_outlined)
                       : Column(
-                          key: ValueKey('summary_${_selectedMonth.year}_${_selectedMonth.month}'),
+                          key: ValueKey('summary_${_selectedMonth.year}_${_selectedMonth.month}_${provider.settings.billingCycle}'),
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             _buildSectionHeader(
@@ -222,7 +225,7 @@ class _BillsScreenState extends State<BillsScreen> {
                       : Column(
                           key: ValueKey('history_${filteredBills.length}_$_searchQuery$_activeFilter'),
                           children: filteredBills.map((period) {
-                            final periodNum = CalculationService.getBillNumber(period.startDate);
+                            final periodNum = CalculationService.getBillNumber(period.startDate, provider.settings.billingCycle);
                             return _buildBillHistoryCard(context, period, periodNum, provider);
                           }).toList(),
                         ),
@@ -233,6 +236,58 @@ class _BillsScreenState extends State<BillsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCycleToggle(BuildContext context, DairyProvider provider) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final currentCycle = provider.settings.billingCycle;
+
+    return Center(
+      child: Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildToggleButton(context, '10 Days', currentCycle == '10days', () {
+              provider.updateBillingCycle('10days');
+            }),
+            const SizedBox(width: 4),
+            _buildToggleButton(context, '15 Days', currentCycle == '15days', () {
+              provider.updateBillingCycle('15days');
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToggleButton(BuildContext context, String label, bool isSelected, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? colorScheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: isSelected ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
     );
   }
 

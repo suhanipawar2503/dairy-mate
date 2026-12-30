@@ -214,7 +214,6 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
 
     return Consumer<DairyProvider>(
       builder: (context, provider, child) {
-        // Source of Truth: Base bill data + current records + current payments
         final baseBill = provider.billingPeriods.firstWhere(
           (b) => b.id == widget.bill.id,
           orElse: () => widget.bill,
@@ -222,8 +221,19 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
 
         final currentBill = provider.getComputedBill(baseBill);
 
-        final dailyRecords = List<MilkRecord>.from(currentBill.dailyRecords)
-          ..sort((a, b) => b.date.compareTo(a.date));
+        // Generate full chronological list of all dates that SHOULD be in this period
+        final List<DateTime> allDatesInPeriod = [];
+        DateTime tempDate = currentBill.startDate;
+        while (!tempDate.isAfter(currentBill.endDate)) {
+          allDatesInPeriod.add(DateTime(tempDate.year, tempDate.month, tempDate.day));
+          tempDate = tempDate.add(const Duration(days: 1));
+        }
+        allDatesInPeriod.sort((a, b) => b.compareTo(a)); // Newest first for better UX
+
+        final Map<String, MilkRecord> recordMap = {
+          for (var r in currentBill.dailyRecords)
+            AppDateUtils.formatDateToIso(r.date): r
+        };
 
         return Scaffold(
           backgroundColor: colorScheme.surface,
@@ -253,7 +263,7 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildHeroHeader(context, currentBill),
+                      _buildHeroHeader(context, currentBill, allDatesInPeriod.length),
                       const SizedBox(height: 24),
                       _buildPaymentStatusSection(context, currentBill),
                       const SizedBox(height: 24),
@@ -266,29 +276,54 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
                       _buildPaymentHistorySection(context, provider, currentBill),
                       const SizedBox(height: 32),
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Icon(Icons.list_alt_rounded, size: 20),
-                          const SizedBox(width: 8),
+                          Row(
+                            children: [
+                              const Icon(Icons.list_alt_rounded, size: 20),
+                              const SizedBox(width: 8),
+                              Text(
+                                'DAILY BREAKDOWN',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.2,
+                                  color: colorScheme.outline,
+                                ),
+                              ),
+                            ],
+                          ),
                           Text(
-                            'DAILY BREAKDOWN',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.2,
-                              color: colorScheme.outline,
-                            ),
+                            '${currentBill.dailyRecords.length} / ${allDatesInPeriod.length} Days Recorded',
+                            style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.outline),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      if (dailyRecords.isEmpty)
-                        _buildEmptyBreakdown(context)
-                      else
-                        ListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: dailyRecords.length,
-                          itemBuilder: (context, index) => _buildDailyListItem(context, dailyRecords[index]),
-                        ),
+                      ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: allDatesInPeriod.length,
+                        itemBuilder: (context, index) {
+                          final date = allDatesInPeriod[index];
+                          final isoDate = AppDateUtils.formatDateToIso(date);
+                          final record = recordMap[isoDate];
+                          
+                          final isMissing = record == null;
+                          final displayRecord = record ?? MilkRecord(
+                            id: 'missing_$isoDate',
+                            date: date,
+                          );
+
+                          return InkWell(
+                            onTap: isMissing ? () {
+                              provider.setPendingMilkDate(date);
+                              Navigator.popUntil(context, (route) => route.isFirst);
+                            } : null,
+                            borderRadius: BorderRadius.circular(16),
+                            child: _buildDailyListItem(context, displayRecord),
+                          );
+                        },
+                      ),
                       const SizedBox(height: 40),
                     ],
                   ),
@@ -315,7 +350,7 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
     );
   }
 
-  Widget _buildHeroHeader(BuildContext context, BillingPeriod bill) {
+  Widget _buildHeroHeader(BuildContext context, BillingPeriod bill, int daysCount) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final range = AppDateUtils.formatRangeDisplay(bill.startDate, bill.endDate);
@@ -333,9 +368,22 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
                 style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 6),
-              Text(
-                'Generated on ${DateFormat('d MMM yyyy').format(bill.createdAt)}',
-                style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  Text(
+                    'Generated on ${DateFormat('d MMM yyyy').format(bill.createdAt)}',
+                    style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text('$daysCount Days', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10, fontWeight: FontWeight.w900)),
+                  ),
+                ],
               ),
             ],
           ),
@@ -789,37 +837,61 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
   Widget _buildDailyListItem(BuildContext context, MilkRecord record) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isMissing = record.id.startsWith('missing_');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLowest,
+        color: isMissing ? colorScheme.surfaceContainer : colorScheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+        border: Border.all(
+          color: isMissing 
+              ? colorScheme.outlineVariant.withValues(alpha: 0.2)
+              : colorScheme.outlineVariant.withValues(alpha: 0.3),
+        ),
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest,
+              color: isMissing ? colorScheme.surface : colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               DateFormat('dd MMM').format(record.date),
-              style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w900),
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w900,
+                color: isMissing ? colorScheme.outline : colorScheme.onSurface,
+              ),
             ),
           ),
           const SizedBox(width: 16),
-          _buildDailyAnimalMetric('🐄', record.cowTotal, Colors.brown.shade300),
+          _buildDailyAnimalMetric('🐄', record.cowTotal, isMissing ? colorScheme.outline : Colors.brown.shade300),
           const SizedBox(width: 12),
-          _buildDailyAnimalMetric('🐃', record.buffaloTotal, Colors.blueGrey.shade300),
+          _buildDailyAnimalMetric('🐃', record.buffaloTotal, isMissing ? colorScheme.outline : Colors.blueGrey.shade300),
           const Spacer(),
-          Text(
-            '${AppDateUtils.formatQuantity(record.totalMilk)}L',
-            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
-          ),
+          if (isMissing)
+            Row(
+              children: [
+                Text(
+                  'MISSING',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.error.withValues(alpha: 0.7),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 8,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.add_circle_outline_rounded, size: 14, color: colorScheme.primary),
+              ],
+            )
+          else
+            Text(
+              '${AppDateUtils.formatQuantity(record.totalMilk)}L',
+              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
+            ),
         ],
       ),
     );
@@ -835,20 +907,6 @@ class _BillDetailsScreenState extends State<BillDetailsScreen> {
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: color),
         ),
       ],
-    );
-  }
-
-  Widget _buildEmptyBreakdown(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: const Center(
-        child: Text('No daily records found for this period.', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
     );
   }
 
