@@ -21,7 +21,22 @@ class HomeScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('DairyMate', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+        title: Row(
+          children: [
+            Container(
+              height: 32,
+              width: 32,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.all(2),
+              child: Image.asset('assets/logo.jpeg', fit: BoxFit.contain),
+            ),
+            const SizedBox(width: 12),
+            const Text('DairyMate', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+          ],
+        ),
         centerTitle: false,
         actions: [
           IconButton(
@@ -443,7 +458,7 @@ class HomeScreen extends StatelessWidget {
   Widget _buildBigStat(BuildContext context, String label, String value, Color color, {CrossAxisAlignment crossAxisAlignment = CrossAxisAlignment.start}) {
     final theme = Theme.of(context);
     return Column(
-      crossAxisAlignment: crossAxisAlignment,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
         const SizedBox(height: 2),

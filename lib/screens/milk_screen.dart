@@ -8,6 +8,7 @@ import 'package:dairymate/services/calculation_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/widgets/milk_history_item.dart';
 import 'package:dairymate/screens/milk_record_details_screen.dart';
+import 'package:dairymate/screens/monthly_milk_records_screen.dart';
 
 class MilkScreen extends StatefulWidget {
   const MilkScreen({super.key});
@@ -30,7 +31,6 @@ class _MilkScreenState extends State<MilkScreen> {
 
   bool _isEditing = false;
   String? _editingId;
-  bool _showAllRecords = false;
   static const int _recentRecordsLimit = 7;
 
   @override
@@ -201,7 +201,24 @@ class _MilkScreenState extends State<MilkScreen> {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Milk Production', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 32,
+              width: 32,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.all(4),
+              child: Image.asset('assets/logo.jpeg', fit: BoxFit.contain),
+            ),
+            const SizedBox(width: 12),
+            const Text('Milk Records', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        centerTitle: true,
         actions: [
           IconButton(
             icon: const Icon(Icons.calendar_today_rounded),
@@ -266,33 +283,28 @@ class _MilkScreenState extends State<MilkScreen> {
                 children: [
                   _buildSectionLabel(
                     context,
-                    _showAllRecords
-                        ? 'All Records (${provider.milkRecords.length})'
-                        : 'Recent Records',
+                    'Recent Records',
                   ),
-                  TextButton(
+                  TextButton.icon(
                     onPressed: () {
-                      setState(() {
-                        _showAllRecords = !_showAllRecords;
-                      });
-                      if (_showAllRecords) {
-                        provider.setMilkFilter(MilkFilter.all);
-                      }
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => MonthlyMilkRecordsScreen(
+                            initialMonth: _selectedDate,
+                          ),
+                        ),
+                      );
                     },
-                    child: Text(
-                      _showAllRecords
-                          ? 'Show Recent'
-                          : 'View All (${provider.milkRecords.length})',
-                    ),
+                    icon: const Icon(Icons.history_rounded, size: 16),
+                    label: const Text('View All History'),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Builder(
                 builder: (context) {
-                  final records = _showAllRecords
-                      ? provider.milkRecords
-                      : provider.filteredMilkRecords.take(_recentRecordsLimit).toList();
+                  final records = provider.milkRecords.take(_recentRecordsLimit).toList();
                   if (records.isEmpty) {
                     return _buildEmptyState(context);
                   }

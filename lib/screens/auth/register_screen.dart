@@ -105,13 +105,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   // --- HERO LOGO ---
                   Center(
                     child: Container(
-                      padding: const EdgeInsets.all(20),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: colorScheme.primary.withValues(alpha: 0.1),
+                        color: Colors.white,
                         shape: BoxShape.circle,
-                        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.2), width: 2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: colorScheme.primary.withValues(alpha: 0.1),
+                            blurRadius: 10,
+                            spreadRadius: 2,
+                          )
+                        ],
                       ),
-                      child: Icon(Icons.pets_rounded, size: 48, color: colorScheme.primary),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'assets/logo.jpeg',
+                          width: 80,
+                          height: 80,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 24),

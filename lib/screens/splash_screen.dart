@@ -38,7 +38,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   }
 
   Future<void> _navigateToNext() async {
-    // Keep splash for a meaningful moment
     await Future.delayed(const Duration(milliseconds: 2500));
     if (!mounted) return;
 
@@ -102,19 +101,23 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(32),
+                    width: 200,
+                    height: 200,
                     decoration: BoxDecoration(
-                      color: colorScheme.primary.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: colorScheme.primary.withValues(alpha: 0.2),
-                        width: 2,
-                      ),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(32),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colorScheme.primary.withValues(alpha: 0.2),
+                          blurRadius: 30,
+                          spreadRadius: 5,
+                        )
+                      ],
                     ),
-                    child: Icon(
-                      Icons.water_drop_rounded,
-                      size: 100,
-                      color: colorScheme.primary,
+                    padding: const EdgeInsets.all(16),
+                    child: Image.asset(
+                      'assets/logo.jpeg',
+                      fit: BoxFit.contain,
                     ),
                   ),
                   const SizedBox(height: 32),
@@ -124,22 +127,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       color: colorScheme.onSurface,
                       fontWeight: FontWeight.w900,
                       letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'SMART FARMING COMPANION',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.5,
-                      ),
                     ),
                   ),
                 ],

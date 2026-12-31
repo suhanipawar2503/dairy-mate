@@ -18,7 +18,20 @@ class SettingsScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+              child: ClipOval(
+                child: Image.asset('assets/logo.jpeg', height: 28, width: 28, fit: BoxFit.cover),
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Text('Settings', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
         centerTitle: true,
       ),
       body: ListView(
@@ -307,12 +320,19 @@ class SettingsScreen extends StatelessWidget {
       applicationName: 'DairyMate',
       applicationVersion: '1.0.0',
       applicationIcon: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: colorScheme.primaryContainer,
-          borderRadius: BorderRadius.circular(12),
+        padding: const EdgeInsets.all(4),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
         ),
-        child: Icon(Icons.pets_rounded, size: 40, color: colorScheme.primary),
+        child: ClipOval(
+          child: Image.asset(
+            'assets/logo.jpeg',
+            width: 48,
+            height: 48,
+            fit: BoxFit.cover,
+          ),
+        ),
       ),
       children: const [
         Padding(

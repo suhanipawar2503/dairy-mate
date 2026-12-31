@@ -149,7 +149,26 @@ class _BillsScreenState extends State<BillsScreen> {
         return Scaffold(
           backgroundColor: colorScheme.surface,
           appBar: AppBar(
-            title: const Text('Billing Cycles', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  height: 32,
+                  width: 32,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: [
+                      BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4, offset: const Offset(0, 2)),
+                    ],
+                  ),
+                  padding: const EdgeInsets.all(2),
+                  child: Image.asset('assets/logo.jpeg', fit: BoxFit.contain),
+                ),
+                const SizedBox(width: 12),
+                const Text('Billing Cycles', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
             centerTitle: true,
           ),
           body: RefreshIndicator(

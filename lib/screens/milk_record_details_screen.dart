@@ -143,7 +143,20 @@ class _MilkRecordDetailsScreenState extends State<MilkRecordDetailsScreen> {
         return Scaffold(
           backgroundColor: colorScheme.surface,
           appBar: AppBar(
-            title: const Text('Record Details', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                  child: ClipOval(
+                    child: Image.asset('assets/logo.jpeg', height: 28, width: 28, fit: BoxFit.cover),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Text('Record Details', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
             centerTitle: true,
           ),
           body: SingleChildScrollView(

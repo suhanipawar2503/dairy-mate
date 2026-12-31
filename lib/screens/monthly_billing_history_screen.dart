@@ -39,7 +39,21 @@ class MonthlyBillingHistoryScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: Text(displayTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Image.asset('assets/logo.jpeg', height: 28, width: 28, fit: BoxFit.contain),
+            ),
+            const SizedBox(width: 12),
+            Text(displayTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
         centerTitle: true,
       ),
       body: RefreshIndicator(

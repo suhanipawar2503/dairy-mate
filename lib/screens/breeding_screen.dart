@@ -25,6 +25,26 @@ class _BreedingScreenState extends State<BreedingScreen> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 32,
+              width: 32,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.all(2),
+              child: Image.asset('assets/logo.jpeg', fit: BoxFit.contain),
+            ),
+            const SizedBox(width: 12),
+            const Text('Breeding History', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        centerTitle: true,
+      ),
       body: Consumer<DairyProvider>(
         builder: (context, provider, child) {
           // Find the nearest active record for Upcoming Section

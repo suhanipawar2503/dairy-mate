@@ -89,12 +89,24 @@ class _LoginScreenState extends State<LoginScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          padding: const EdgeInsets.all(16),
+                          width: 100,
+                          height: 100,
                           decoration: BoxDecoration(
-                            color: colorScheme.primary.withValues(alpha: 0.1),
-                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: colorScheme.primary.withValues(alpha: 0.1),
+                                blurRadius: 10,
+                                spreadRadius: 2,
+                              )
+                            ],
                           ),
-                          child: Icon(Icons.bakery_dining, size: 48, color: colorScheme.primary),
+                          padding: const EdgeInsets.all(8),
+                          child: Image.asset(
+                            'assets/logo.jpeg',
+                            fit: BoxFit.contain,
+                          ),
                         ),
                         const SizedBox(height: 24),
                         Text(
