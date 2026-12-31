@@ -185,35 +185,6 @@ class SettingsScreen extends StatelessWidget {
           ]),
 
           const SizedBox(height: 32),
-          // --- DATA & STORAGE ---
-          _buildSectionHeader(context, 'Data & Cloud'),
-          const SizedBox(height: 12),
-          _buildSettingsGroup(context, [
-            _buildSettingsTile(
-              context,
-              icon: Icons.cloud_sync_rounded,
-              title: 'Sync Status',
-              subtitle: 'All data is backed up to cloud',
-              trailing: const Text('ACTIVE', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w900, fontSize: 10)),
-            ),
-            _buildSettingsTile(
-              context,
-              icon: Icons.delete_sweep_rounded,
-              title: 'Reset All Data',
-              titleColor: Colors.red,
-              onTap: () => _confirmReset(context, provider),
-            ),
-            _buildSettingsTile(
-              context,
-              icon: Icons.person_remove_rounded,
-              title: 'Delete Account',
-              titleColor: colorScheme.error,
-              onTap: () => _confirmDeleteAccount(context, authService),
-              showDivider: false,
-            ),
-          ]),
-
-          const SizedBox(height: 32),
           // --- ABOUT & SUPPORT ---
           _buildSectionHeader(context, 'Help & Information'),
           const SizedBox(height: 12),
@@ -237,6 +208,35 @@ class SettingsScreen extends StatelessWidget {
               title: 'Contact Support',
               subtitle: 'support@dairymate.com',
               onTap: () => _launchUrl('mailto:support@dairymate.com'),
+              showDivider: false,
+            ),
+          ]),
+
+          const SizedBox(height: 32),
+          // --- DATA & CLOUD --- (At the very bottom)
+          _buildSectionHeader(context, 'Data & Cloud'),
+          const SizedBox(height: 12),
+          _buildSettingsGroup(context, [
+            _buildSettingsTile(
+              context,
+              icon: Icons.cloud_sync_rounded,
+              title: 'Sync Status',
+              subtitle: 'All data is backed up to cloud',
+              trailing: const Text('ACTIVE', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w900, fontSize: 10)),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.delete_sweep_rounded,
+              title: 'Reset All Data',
+              titleColor: Colors.red,
+              onTap: () => _confirmReset(context, provider, authService),
+            ),
+            _buildSettingsTile(
+              context,
+              icon: Icons.person_remove_rounded,
+              title: 'Delete Account',
+              titleColor: colorScheme.error,
+              onTap: () => _confirmDeleteAccount(context, authService),
               showDivider: false,
             ),
           ]),
@@ -578,59 +578,94 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  void _confirmReset(BuildContext context, DairyProvider provider) {
+  void _confirmReset(BuildContext context, DairyProvider provider, AuthService authService) {
     final colorScheme = Theme.of(context).colorScheme;
+    final passwordController = TextEditingController();
+    bool isLoading = false;
+    String? errorMessage;
+
     showDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: colorScheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
-                child: Icon(Icons.delete_sweep_rounded, color: colorScheme.error, size: 32),
-              ),
-              const SizedBox(height: 20),
-              const Text('Reset Data?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
-              const SizedBox(height: 12),
-              Text(
-                'This will permanently delete all farm records from the cloud. This cannot be undone.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 32),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
-                    ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => Dialog(
+          backgroundColor: colorScheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                  child: Icon(Icons.delete_sweep_rounded, color: colorScheme.error, size: 32),
+                ),
+                const SizedBox(height: 20),
+                const Text('Reset Data?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+                const SizedBox(height: 12),
+                Text(
+                  'This will permanently delete all farm records from the cloud. This cannot be undone.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  decoration: InputDecoration(
+                    labelText: 'Confirm Password',
+                    errorText: errorMessage,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await provider.resetAllData();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('All data has been reset'), behavior: SnackBarBehavior.floating),
-                          );
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
-                      child: const Text('RESET ALL'),
+                ),
+                const SizedBox(height: 32),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: isLoading ? null : () => Navigator.pop(ctx),
+                        child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: isLoading ? null : () async {
+                          setState(() {
+                            isLoading = true;
+                            errorMessage = null;
+                          });
+                          try {
+                            await authService.reauthenticate(passwordController.text);
+                            await provider.resetAllData();
+                            if (ctx.mounted) {
+                              Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('All data has been reset'), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          } catch (e) {
+                            setState(() {
+                              isLoading = false;
+                              errorMessage = 'Incorrect password';
+                            });
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                        child: isLoading 
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('RESET ALL'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -639,58 +674,92 @@ class SettingsScreen extends StatelessWidget {
 
   void _confirmDeleteAccount(BuildContext context, AuthService authService) {
     final colorScheme = Theme.of(context).colorScheme;
+    final passwordController = TextEditingController();
+    bool isLoading = false;
+    String? errorMessage;
+
     showDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: colorScheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
-                child: Icon(Icons.person_remove_rounded, color: colorScheme.error, size: 32),
-              ),
-              const SizedBox(height: 20),
-              const Text('Delete Account?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
-              const SizedBox(height: 12),
-              Text(
-                'Your account and all farm data will be permanently removed. Irreversible action.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 32),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
-                    ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => Dialog(
+          backgroundColor: colorScheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                  child: Icon(Icons.person_remove_rounded, color: colorScheme.error, size: 32),
+                ),
+                const SizedBox(height: 20),
+                const Text('Delete Account?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+                const SizedBox(height: 12),
+                Text(
+                  'Your account and all farm data will be permanently removed. Irreversible action.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  decoration: InputDecoration(
+                    labelText: 'Confirm Password',
+                    errorText: errorMessage,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await authService.deleteAccount();
-                        if (context.mounted) {
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const LoginScreen()),
-                            (route) => false,
-                          );
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
-                      child: const Text('DELETE'),
+                ),
+                const SizedBox(height: 32),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: isLoading ? null : () => Navigator.pop(ctx),
+                        child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: isLoading ? null : () async {
+                          setState(() {
+                            isLoading = true;
+                            errorMessage = null;
+                          });
+                          try {
+                            await authService.reauthenticate(passwordController.text);
+                            await authService.deleteAccount();
+                            if (ctx.mounted) {
+                              Navigator.of(context).pushAndRemoveUntil(
+                                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                                (route) => false,
+                              );
+                            }
+                          } catch (e) {
+                            setState(() {
+                              isLoading = false;
+                              errorMessage = 'Incorrect password';
+                            });
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                        child: isLoading 
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('DELETE'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
