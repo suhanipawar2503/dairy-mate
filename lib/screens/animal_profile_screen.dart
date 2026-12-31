@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:dairymate/models/breeding_record.dart';
 import 'package:dairymate/providers/dairy_provider.dart';
+import 'package:dairymate/services/auth_service.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 class AnimalProfileScreen extends StatelessWidget {
@@ -21,12 +22,12 @@ class AnimalProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final authService = Provider.of<AuthService>(context, listen: false);
 
     return DefaultTabController(
       length: 2,
       child: Consumer<DairyProvider>(
         builder: (context, provider, child) {
-          // Filter records for this animal by ID
           final animalRecords = provider.breedingRecords
               .where((r) => r.animalId == animalId)
               .toList()
@@ -37,7 +38,6 @@ class AnimalProfileScreen extends StatelessWidget {
               .where((r) => r.status == BreedingStatus.active)
               .firstOrNull;
 
-          // If the name was updated, we use the name from the records
           final currentName = lastRecord?.animalName ?? animalName;
           final currentCategory = lastRecord?.category ?? category;
 
@@ -71,7 +71,7 @@ class AnimalProfileScreen extends StatelessWidget {
             ),
             body: TabBarView(
               children: [
-                _buildInfoTab(context, provider, animalRecords, lastRecord, activeRecord, statusText, statusColor, currentCategory),
+                _buildInfoTab(context, provider, animalRecords, lastRecord, activeRecord, statusText, statusColor, currentCategory, authService),
                 _buildHistoryTab(context, animalRecords),
               ],
             ),
@@ -90,14 +90,12 @@ class AnimalProfileScreen extends StatelessWidget {
     String status,
     Color statusColor,
     AnimalCategory category,
+    AuthService authService,
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    String latestBreedingStr = 'No records';
-    if (last != null) {
-      latestBreedingStr = DateFormat('dd MMM yyyy').format(last.breedingDate);
-    }
+    String latestBreedingStr = last != null ? DateFormat('dd MMM yyyy').format(last.breedingDate) : 'No records';
 
     String expectedCalvingStr = 'N/A';
     int? daysRemaining;
@@ -128,7 +126,7 @@ class AnimalProfileScreen extends StatelessWidget {
             context,
             children: [
               _buildDataRow(context, 'Category', category == AnimalCategory.cow ? 'Cow 🐄' : 'Buffalo 🐃'),
-              _buildDataRow(context, 'Total Breedings', animalRecords.length.toString()),
+              _buildDataRow(context, 'Total Cycles', animalRecords.length.toString()),
               _buildDataRow(context, 'Latest Breeding', latestBreedingStr),
             ],
           ),
@@ -162,7 +160,7 @@ class AnimalProfileScreen extends StatelessWidget {
             ),
             const SizedBox(height: 32),
           ],
-          _buildDangerZone(context, provider),
+          _buildDangerZone(context, provider, authService),
           const SizedBox(height: 40),
         ],
       ),
@@ -285,7 +283,7 @@ class AnimalProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildDangerZone(BuildContext context, DairyProvider provider) {
+  Widget _buildDangerZone(BuildContext context, DairyProvider provider, AuthService authService) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -304,7 +302,7 @@ class AnimalProfileScreen extends StatelessWidget {
             ),
           ),
           TextButton(
-            onPressed: () => _confirmDeleteAnimal(context, provider),
+            onPressed: () => _confirmDeleteAnimal(context, provider, authService),
             style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: const Text('DELETE', style: TextStyle(fontWeight: FontWeight.w900)),
           ),
@@ -446,58 +444,92 @@ class AnimalProfileScreen extends StatelessWidget {
     }
   }
 
-  void _confirmDeleteAnimal(BuildContext context, DairyProvider provider) {
+  void _confirmDeleteAnimal(BuildContext context, DairyProvider provider, AuthService authService) {
     final colorScheme = Theme.of(context).colorScheme;
+    final passwordController = TextEditingController();
+    bool isLoading = false;
+    String? errorMessage;
 
     showDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: colorScheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
-                child: Icon(Icons.delete_forever_rounded, color: colorScheme.error, size: 32),
-              ),
-              const SizedBox(height: 20),
-              const Text('Delete Animal?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
-              const SizedBox(height: 12),
-              Text(
-                'This will permanently delete all records for $animalName. This action cannot be undone.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 32),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
-                    ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => Dialog(
+          backgroundColor: colorScheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                  child: Icon(Icons.delete_forever_rounded, color: colorScheme.error, size: 32),
+                ),
+                const SizedBox(height: 20),
+                const Text('Delete Animal?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+                const SizedBox(height: 12),
+                Text(
+                  'This will permanently delete all records for $animalName. This action cannot be undone.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  decoration: InputDecoration(
+                    labelText: 'Confirm Password',
+                    errorText: errorMessage,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        await provider.deleteAnimal(animalId);
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx); 
-                          Navigator.pop(context); 
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
-                      child: const Text('DELETE'),
+                ),
+                const SizedBox(height: 32),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: isLoading ? null : () => Navigator.pop(ctx),
+                        child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: isLoading ? null : () async {
+                          setState(() {
+                            isLoading = true;
+                            errorMessage = null;
+                          });
+                          try {
+                            await authService.reauthenticate(passwordController.text);
+                            await provider.deleteAnimal(animalId);
+                            if (ctx.mounted) {
+                              Navigator.pop(ctx); 
+                              Navigator.pop(context); 
+                            }
+                          } catch (e) {
+                            setState(() {
+                              isLoading = false;
+                              errorMessage = 'Incorrect password';
+                            });
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                        child: isLoading 
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('DELETE'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -578,7 +610,6 @@ class AnimalProfileScreen extends StatelessWidget {
                             await provider.updateAnimal(animalId, newName, categoryString);
                             if (dialogContext.mounted) {
                               Navigator.pop(dialogContext);
-                              // We don't necessarily need to pop the whole screen if we update by ID
                             }
                           }
                         },

@@ -5,6 +5,7 @@ import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/widgets/add_edit_breeding_dialog.dart';
 import 'package:dairymate/screens/animal_profile_screen.dart';
+import 'package:dairymate/services/auth_service.dart';
 import 'package:intl/intl.dart';
 
 class BreedingScreen extends StatefulWidget {
@@ -23,6 +24,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final authService = Provider.of<AuthService>(context, listen: false);
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -48,44 +50,42 @@ class _BreedingScreenState extends State<BreedingScreen> {
       ),
       body: Consumer<DairyProvider>(
         builder: (context, provider, child) {
-          // 1. Group records by normalized name to MERGE duplicates in the list
+          // 1. Group records by normalized animal name to merge duplicates in UI
           final Map<String, List<BreedingRecord>> groupedByAnimal = {};
           for (var record in provider.breedingRecords) {
-            // Grouping by name (normalized) is safest to catch existing duplicates
             final nameKey = record.animalName.trim().toLowerCase();
             groupedByAnimal.putIfAbsent(nameKey, () => []).add(record);
           }
 
-          // 2. Pick the representative record for each animal card
+          // 2. Pick representative record (Active preferred, otherwise newest)
           final List<BreedingRecord> animalSummaries = [];
           groupedByAnimal.forEach((name, records) {
-            // Sort cycles: Newest first
             records.sort((a, b) => b.breedingDate.compareTo(a.breedingDate));
-            
-            // Show the Active cycle if one exists, otherwise show the latest history
             final activeRecord = records.where((r) => r.status == BreedingStatus.active).firstOrNull;
             animalSummaries.add(activeRecord ?? records.first);
           });
 
-          // 3. Filtering Logic on the summarized list
+          // 3. Filtering Logic
           final filteredSummaries = animalSummaries.where((rec) {
-            final matchesSearch = rec.animalName.toLowerCase().contains(_searchQuery.toLowerCase());
-            final matchesCategory = _categoryFilter == 'All' || rec.category.name.toLowerCase() == _categoryFilter.toLowerCase();
-            final matchesStatus = _statusFilter == 'All' || rec.status.name.toLowerCase() == _statusFilter.toLowerCase();
+            final matchesSearch = rec.animalName
+                .toLowerCase()
+                .contains(_searchQuery.toLowerCase());
+            final matchesCategory = _categoryFilter == 'All' || 
+                rec.category.name.toLowerCase() == _categoryFilter.toLowerCase();
+            final matchesStatus = _statusFilter == 'All' || 
+                rec.status.name.toLowerCase() == _statusFilter.toLowerCase();
             return matchesSearch && matchesCategory && matchesStatus;
           }).toList();
 
-          // Sort: Active animals first, then by date
           filteredSummaries.sort((a, b) {
             if (a.status == BreedingStatus.active && b.status != BreedingStatus.active) return -1;
             if (a.status != BreedingStatus.active && b.status == BreedingStatus.active) return 1;
             return b.breedingDate.compareTo(a.breedingDate);
           });
 
-          final nextUpcoming = provider.breedingRecords
-              .where((r) => r.status == BreedingStatus.active)
-              .toList()
-            ..sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
+          final activeRecords = provider.breedingRecords.where((r) => r.status == BreedingStatus.active).toList();
+          activeRecords.sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
+          final nextUpcoming = activeRecords.isNotEmpty ? activeRecords.first : null;
 
           final isFiltering = _searchQuery.isNotEmpty || _categoryFilter != 'All' || _statusFilter != 'All';
 
@@ -95,27 +95,24 @@ class _BreedingScreenState extends State<BreedingScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
-                if (nextUpcoming.isNotEmpty && !isFiltering) ...[
+                if (nextUpcoming != null && !isFiltering) ...[
                   _buildSectionHeader(context, 'Upcoming Calving'),
                   const SizedBox(height: 12),
-                  _buildUpcomingHeroCard(context, nextUpcoming.first),
+                  _buildUpcomingHeroCard(context, nextUpcoming),
                   const SizedBox(height: 32),
                 ],
-
                 _buildSectionHeader(context, 'Search & Filters'),
                 const SizedBox(height: 12),
                 _buildSearchBar(colorScheme),
                 const SizedBox(height: 12),
                 _buildFilterRow(),
-                
                 const SizedBox(height: 32),
                 _buildSectionHeader(context, 'Animals (${filteredSummaries.length})'),
                 const SizedBox(height: 12),
-                
                 if (filteredSummaries.isEmpty)
                   _buildEmptyState(context, isFiltering)
                 else
-                  ...filteredSummaries.map((record) => _buildRecordCard(context, record)),
+                  ...filteredSummaries.map((record) => _buildRecordCard(context, record, authService)),
                 const SizedBox(height: 100),
               ],
             ),
@@ -261,7 +258,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
     );
   }
 
-  Widget _buildRecordCard(BuildContext context, BreedingRecord rec) {
+  Widget _buildRecordCard(BuildContext context, BreedingRecord rec, AuthService authService) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final statusColor = _getStatusColor(rec.status, theme);
@@ -301,7 +298,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
                     children: [
                       IconButton.filledTonal(onPressed: () => _showAddEditDialog(context, rec), icon: const Icon(Icons.edit_rounded, size: 18), style: IconButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
                       const SizedBox(width: 8),
-                      IconButton.filledTonal(onPressed: () => _confirmDelete(context, rec), icon: const Icon(Icons.delete_rounded, size: 18), style: IconButton.styleFrom(foregroundColor: colorScheme.error, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
+                      IconButton.filledTonal(onPressed: () => _confirmDelete(context, rec, authService), icon: const Icon(Icons.delete_rounded, size: 18), style: IconButton.styleFrom(foregroundColor: colorScheme.error, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
                     ],
                   ),
                 ],
@@ -310,7 +307,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildCardMetric(rec.status == BreedingStatus.active ? 'BREEDING DATE' : 'LATEST CYCLE', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.breedingDate)), theme),
+                  _buildCardMetric(rec.status == BreedingStatus.active ? 'LATEST BREEDING' : 'LATEST CYCLE', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.breedingDate)), theme),
                   _buildCardMetric('EXPECTED', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.expectedCalvingDate)), theme),
                 ],
               ),
@@ -435,15 +432,98 @@ class _BreedingScreenState extends State<BreedingScreen> {
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, BreedingRecord record) async {
-    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete Record?'), content: Text('Are you sure you want to delete the breeding record for ${record.animalName}?'), actions: [
-      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
-      TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: Colors.red), child: const Text('DELETE')),
-    ]));
-    if (confirmed == true && context.mounted) {
-      final provider = Provider.of<DairyProvider>(context, listen: false);
-      await provider.deleteBreedingRecord(record.id);
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Record for ${record.animalName} deleted'), behavior: SnackBarBehavior.floating));
-    }
+  Future<void> _confirmDelete(BuildContext context, BreedingRecord record, AuthService authService) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final passwordController = TextEditingController();
+    bool isLoading = false;
+    String? errorMessage;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => Dialog(
+          backgroundColor: colorScheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: colorScheme.error.withValues(alpha: 0.1), shape: BoxShape.circle),
+                  child: Icon(Icons.delete_rounded, color: colorScheme.error, size: 32),
+                ),
+                const SizedBox(height: 20),
+                const Text('Delete Animal?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+                const SizedBox(height: 12),
+                Text(
+                  'Are you sure you want to delete ${record.animalName} and all its breeding history? This action cannot be undone.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  decoration: InputDecoration(
+                    labelText: 'Confirm Password',
+                    errorText: errorMessage,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: isLoading ? null : () => Navigator.pop(ctx),
+                        child: Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900, color: colorScheme.outline)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: isLoading ? null : () async {
+                          setState(() {
+                            isLoading = true;
+                            errorMessage = null;
+                          });
+                          try {
+                            await authService.reauthenticate(passwordController.text);
+                            final provider = Provider.of<DairyProvider>(ctx, listen: false);
+                            await provider.deleteAnimal(record.animalId);
+                            if (ctx.mounted) {
+                              Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Animal ${record.animalName} and its history deleted'), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          } catch (e) {
+                            setState(() {
+                              isLoading = false;
+                              errorMessage = 'Incorrect password';
+                            });
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(backgroundColor: colorScheme.error, foregroundColor: Colors.white),
+                        child: isLoading 
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('DELETE'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -16,10 +16,21 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _emailFocusNode = FocusNode();
+  final _passwordFocusNode = FocusNode();
+
+  String? _emailError;
+  String? _passwordError;
   bool _obscurePassword = true;
   bool _isLoading = false;
 
   Future<void> _login() async {
+    // Reset errors and dismiss keyboard
+    setState(() {
+      _emailError = null;
+      _passwordError = null;
+    });
+
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
@@ -46,13 +57,31 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+
+      String errorMsg = e.toString();
+      // Clean up the error message if it contains "Exception: "
+      if (errorMsg.contains(':')) {
+        errorMsg = errorMsg.split(':').last.trim();
+      }
+      
+      final lowerMsg = errorMsg.toLowerCase();
+      
+      // Focus logic based on error content
+      if (lowerMsg.contains('email') || lowerMsg.contains('user') || lowerMsg.contains('account')) {
+        setState(() => _emailError = errorMsg);
+        _emailFocusNode.requestFocus();
+      } else if (lowerMsg.contains('password')) {
+        setState(() => _passwordError = errorMsg);
+        _passwordFocusNode.requestFocus();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errorMsg, style: const TextStyle(fontWeight: FontWeight.bold)),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
     }
   }
 
@@ -128,23 +157,29 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 40),
                         TextFormField(
                           controller: _emailController,
+                          focusNode: _emailFocusNode,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                           decoration: InputDecoration(
                             labelText: 'Email',
                             prefixIcon: const Icon(Icons.email_outlined),
                             filled: true,
                             fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                            errorText: _emailError,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
                               borderSide: BorderSide.none,
                             ),
                           ),
                           keyboardType: TextInputType.emailAddress,
+                          onChanged: (_) {
+                            if (_emailError != null) setState(() => _emailError = null);
+                          },
                           validator: (value) => (value == null || value.isEmpty) ? 'Enter email' : null,
                         ),
                         const SizedBox(height: 16),
                         TextFormField(
                           controller: _passwordController,
+                          focusNode: _passwordFocusNode,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                           decoration: InputDecoration(
                             labelText: 'Password',
@@ -155,12 +190,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             filled: true,
                             fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                            errorText: _passwordError,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
                               borderSide: BorderSide.none,
                             ),
                           ),
                           obscureText: _obscurePassword,
+                          onChanged: (_) {
+                            if (_passwordError != null) setState(() => _passwordError = null);
+                          },
                           validator: (value) => (value == null || value.isEmpty) ? 'Enter password' : null,
                         ),
                         const SizedBox(height: 32),
@@ -228,6 +267,8 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _emailFocusNode.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
 }
