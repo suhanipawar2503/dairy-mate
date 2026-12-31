@@ -24,8 +24,8 @@ abstract class DairyRepository {
   Future<void> addBreedingRecord(BreedingRecord record);
   Future<void> updateBreedingRecord(BreedingRecord record);
   Future<void> deleteBreedingRecord(String id);
-  Future<void> updateAnimal(String oldName, String newName, String category);
-  Future<void> deleteAnimal(String animalName);
+  Future<void> updateAnimal(String animalId, String newName, String category);
+  Future<void> deleteAnimal(String animalId);
 
   // BILLS
   Future<List<BillingPeriod>> getBillingPeriods();

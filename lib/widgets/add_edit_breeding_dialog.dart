@@ -24,21 +24,27 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
   late DateTime _breedingDate;
   late DateTime _expectedDate;
   DateTime? _actualDate;
+  String? _animalId; 
 
   @override
   void initState() {
     super.initState();
     final rec = widget.initialRecord;
-    _nameController = TextEditingController(text: rec?.animalName ?? '');
-    _notesController = TextEditingController(text: rec?.notes ?? '');
-    _category = rec?.category ?? AnimalCategory.cow;
-    _status = rec?.status ?? BreedingStatus.active;
-    _breedingDate = rec?.breedingDate ?? DateTime.now();
     
-    _expectedDate = rec?.expectedCalvingDate ?? _calculateExpectedInitial();
-    _actualDate = rec?.actualCalvingDate;
+    // Check if this is a "New Cycle" for an existing animal (ID is empty, but name/animalId might exist)
+    final isNewCycle = rec != null && rec.id.isEmpty;
+    
+    _nameController = TextEditingController(text: rec?.animalName ?? '');
+    _notesController = TextEditingController(text: isNewCycle ? '' : (rec?.notes ?? ''));
+    _category = rec?.category ?? AnimalCategory.cow;
+    _status = isNewCycle ? BreedingStatus.active : (rec?.status ?? BreedingStatus.active);
+    _breedingDate = isNewCycle ? DateTime.now() : (rec?.breedingDate ?? DateTime.now());
+    
+    _expectedDate = (isNewCycle || rec == null) ? _calculateExpectedInitial() : rec.expectedCalvingDate;
+    _actualDate = isNewCycle ? null : rec?.actualCalvingDate;
+    _animalId = rec?.animalId; 
 
-    if (rec == null) {
+    if (rec == null || isNewCycle) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           setState(() {
@@ -89,7 +95,21 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final isEdit = widget.initialRecord != null;
+    final provider = Provider.of<DairyProvider>(context);
+
+    // List of unique existing animals for suggestions
+    final existingAnimals = provider.breedingRecords
+        .fold<Map<String, Map<String, dynamic>>>({}, (map, r) {
+          final key = r.animalName.trim().toLowerCase();
+          if (!map.containsKey(key)) {
+            map[key] = {
+              'name': r.animalName,
+              'id': r.animalId,
+              'category': r.category,
+            };
+          }
+          return map;
+        }).values.toList();
 
     return Dialog(
       backgroundColor: colorScheme.surface,
@@ -129,29 +149,49 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                   ],
                 ),
                 const SizedBox(height: 24),
-                TextFormField(
-                  controller: _nameController,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                  decoration: InputDecoration(
-                    labelText: 'Animal Name',
-                    labelStyle: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
-                    prefixIcon: const Icon(Icons.badge_outlined),
-                    filled: true,
-                    fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                  ),
-                  validator: (v) => v == null || v.isEmpty ? 'Entry required' : null,
-                  textCapitalization: TextCapitalization.words,
+                
+                // Animal Name with Autocomplete to prevent duplicates
+                Autocomplete<Map<String, dynamic>>(
+                  optionsBuilder: (TextEditingValue textEditingValue) {
+                    if (textEditingValue.text.isEmpty) return const Iterable.empty();
+                    return existingAnimals.where((animal) => animal['name']
+                        .toLowerCase()
+                        .contains(textEditingValue.text.toLowerCase()));
+                  },
+                  displayStringForOption: (option) => option['name'],
+                  onSelected: (selection) {
+                    setState(() {
+                      _nameController.text = selection['name'];
+                      _animalId = selection['id'];
+                      _category = selection['category'];
+                      _expectedDate = _calculateExpected(_breedingDate, _category);
+                    });
+                  },
+                  fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+                    if (controller.text.isEmpty && _nameController.text.isNotEmpty) {
+                      controller.text = _nameController.text;
+                    }
+                    controller.addListener(() => _nameController.text = controller.text);
+                    return TextFormField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                      decoration: InputDecoration(
+                        labelText: 'Animal Name',
+                        labelStyle: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
+                        prefixIcon: const Icon(Icons.badge_outlined),
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                      ),
+                      validator: (v) => v == null || v.isEmpty ? 'Entry required' : null,
+                      textCapitalization: TextCapitalization.words,
+                    );
+                  },
                 ),
+
                 const SizedBox(height: 20),
-                Text(
-                  'ANIMAL TYPE',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.2,
-                    color: colorScheme.outline,
-                  ),
-                ),
+                Text('ANIMAL TYPE', style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, letterSpacing: 1.2, color: colorScheme.outline)),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -190,21 +230,8 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'EXPECTED CALVING',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: colorScheme.onSecondaryContainer,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          Text(
-                            DateFormat('dd MMMM yyyy').format(_expectedDate),
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: colorScheme.onSecondaryContainer,
-                            ),
-                          ),
+                          Text('EXPECTED CALVING', style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSecondaryContainer, letterSpacing: 0.5)),
+                          Text(DateFormat('dd MMMM yyyy').format(_expectedDate), style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSecondaryContainer)),
                         ],
                       ),
                     ],
@@ -212,7 +239,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                 ),
                 const SizedBox(height: 24),
                 DropdownButtonFormField<BreedingStatus>(
-                  initialValue: _status,
+                  value: _status,
                   decoration: InputDecoration(
                     labelText: 'Current Status',
                     labelStyle: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold),
@@ -221,10 +248,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                   ),
                   style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.onSurface),
-                  items: BreedingStatus.values.map((s) => DropdownMenuItem(
-                    value: s,
-                    child: Text(s.name.toUpperCase()),
-                  )).toList(),
+                  items: BreedingStatus.values.map((s) => DropdownMenuItem(value: s, child: Text(s.name.toUpperCase()))).toList(),
                   onChanged: (v) {
                     if (v != null) setState(() => _status = v);
                   },
@@ -264,10 +288,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () => Navigator.pop(context),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                         child: const Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w900)),
                       ),
                     ),
@@ -275,13 +296,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
                     Expanded(
                       child: ElevatedButton(
                         onPressed: _save,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: colorScheme.primary,
-                          foregroundColor: colorScheme.onPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          elevation: 0,
-                        ),
+                        style: ElevatedButton.styleFrom(backgroundColor: colorScheme.primary, foregroundColor: colorScheme.onPrimary, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
                         child: Text(isEdit ? 'UPDATE' : 'SAVE', style: const TextStyle(fontWeight: FontWeight.w900)),
                       ),
                     ),
@@ -298,7 +313,6 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
   Widget _buildTypeOption(AnimalCategory cat, String label) {
     final isSelected = _category == cat;
     final colorScheme = Theme.of(context).colorScheme;
-    
     return Expanded(
       child: InkWell(
         onTap: () => _onCategoryChanged(cat),
@@ -310,16 +324,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: isSelected ? colorScheme.primary : colorScheme.outlineVariant),
           ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                color: isSelected ? colorScheme.onPrimary : colorScheme.onSurface,
-                fontSize: 13,
-              ),
-            ),
-          ),
+          child: Center(child: Text(label, style: TextStyle(fontWeight: FontWeight.w900, color: isSelected ? colorScheme.onPrimary : colorScheme.onSurface, fontSize: 13))),
         ),
       ),
     );
@@ -328,10 +333,7 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
   Widget _buildDatePickerTile(BuildContext context, {required String label, required DateTime date, required VoidCallback onTap}) {
     final colorScheme = Theme.of(context).colorScheme;
     return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: BoxDecoration(color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(16)),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
         title: Text(label, style: TextStyle(color: colorScheme.outline, fontWeight: FontWeight.bold, fontSize: 12)),
@@ -346,9 +348,25 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
     if (!_formKey.currentState!.validate()) return;
     
     final provider = Provider.of<DairyProvider>(context, listen: false);
+    final name = _nameController.text.trim();
+    
+    // Auto-detect existing animal if animalId is null to link records
+    if (_animalId == null) {
+      try {
+        final existing = provider.breedingRecords.firstWhere(
+          (r) => r.animalName.trim().toLowerCase() == name.toLowerCase()
+        );
+        _animalId = existing.animalId;
+      } catch (_) {
+        // Truly new animal: create a unique animalId based on name and random suffix
+        _animalId = name.toLowerCase().replaceAll(' ', '_') + '_' + const Uuid().v4().substring(0, 4);
+      }
+    }
+
     final record = BreedingRecord(
-      id: widget.initialRecord?.id ?? const Uuid().v4(),
-      animalName: _nameController.text.trim(),
+      id: (widget.initialRecord == null || widget.initialRecord!.id.isEmpty) ? const Uuid().v4() : widget.initialRecord!.id,
+      animalId: _animalId!,
+      animalName: name,
       category: _category,
       breedingDate: _breedingDate,
       expectedCalvingDate: _expectedDate,
@@ -367,14 +385,8 @@ class _AddEditBreedingDialogState extends State<AddEditBreedingDialog> {
 
     if (!mounted) return;
     Navigator.pop(context);
-    
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(isEdit ? 'Record updated successfully' : 'New record added'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(isEdit ? 'Record updated successfully' : 'New cycle added'), behavior: SnackBarBehavior.floating));
   }
 
-  bool get isEdit => widget.initialRecord != null;
+  bool get isEdit => widget.initialRecord != null && widget.initialRecord!.id.isNotEmpty;
 }

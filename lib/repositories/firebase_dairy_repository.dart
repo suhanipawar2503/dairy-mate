@@ -163,9 +163,9 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   @override
-  Future<void> updateAnimal(String oldName, String newName, String category) async {
+  Future<void> updateAnimal(String animalId, String newName, String category) async {
     if (_uid.isEmpty) return;
-    final snapshot = await _breedingRef.where('animal_name', isEqualTo: oldName).get();
+    final snapshot = await _breedingRef.where('animal_id', isEqualTo: animalId).get();
     final batch = _db.batch();
     for (var doc in snapshot.docs) {
       batch.update(doc.reference, {
@@ -178,9 +178,9 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   @override
-  Future<void> deleteAnimal(String animalName) async {
+  Future<void> deleteAnimal(String animalId) async {
     if (_uid.isEmpty) return;
-    final snapshot = await _breedingRef.where('animal_name', isEqualTo: animalName).get();
+    final snapshot = await _breedingRef.where('animal_id', isEqualTo: animalId).get();
     final batch = _db.batch();
     for (var doc in snapshot.docs) {
       batch.delete(doc.reference);

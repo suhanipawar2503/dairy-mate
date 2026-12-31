@@ -492,8 +492,8 @@ class DairyProvider extends ChangeNotifier {
   Future<void> updateBreedingRecord(BreedingRecord record) async => await _repository.updateBreedingRecord(record);
   Future<void> deleteBreedingRecord(String id) async => await _repository.deleteBreedingRecord(id);
 
-  Future<void> updateAnimal(String oldName, String newName, String category) async => await _repository.updateAnimal(oldName, newName, category);
-  Future<void> deleteAnimal(String animalName) async => await _repository.deleteAnimal(animalName);
+  Future<void> updateAnimal(String animalId, String newName, String category) async => await _repository.updateAnimal(animalId, newName, category);
+  Future<void> deleteAnimal(String animalId) async => await _repository.deleteAnimal(animalId);
 
   Future<void> saveBillingPeriod(BillingPeriod period) async => await _repository.saveBillingPeriod(period);
   Future<void> updateBillingPeriodRates(BillingPeriod period) async => await _repository.updateBillingPeriodRates(period);

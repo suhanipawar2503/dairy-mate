@@ -5,7 +5,8 @@ enum AnimalCategory { cow, buffalo }
 enum BreedingStatus { active, calved, cancelled }
 
 class BreedingRecord {
-  final String id;
+  final String id; // Unique ID for this specific cycle
+  final String animalId; // Unique ID for the animal (shared across all its cycles)
   final String animalName;
   final AnimalCategory category;
   final DateTime breedingDate;
@@ -18,6 +19,7 @@ class BreedingRecord {
 
   BreedingRecord({
     required this.id,
+    required this.animalId,
     required this.animalName,
     required this.category,
     required this.breedingDate,
@@ -32,6 +34,7 @@ class BreedingRecord {
 
   BreedingRecord copyWith({
     String? id,
+    String? animalId,
     String? animalName,
     AnimalCategory? category,
     DateTime? breedingDate,
@@ -44,6 +47,7 @@ class BreedingRecord {
   }) {
     return BreedingRecord(
       id: id ?? this.id,
+      animalId: animalId ?? this.animalId,
       animalName: animalName ?? this.animalName,
       category: category ?? this.category,
       breedingDate: breedingDate ?? this.breedingDate,
@@ -59,6 +63,7 @@ class BreedingRecord {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      'animal_id': animalId,
       'animal_name': animalName,
       'category': category.name,
       'breeding_date': AppDateUtils.formatDateToIso(breedingDate),
@@ -74,9 +79,14 @@ class BreedingRecord {
   }
 
   factory BreedingRecord.fromMap(Map<String, dynamic> map) {
+    // Migration: If animal_id is missing, generate one from the name
+    final name = map['animal_name'] ?? 'Unknown';
+    final fallbackAnimalId = name.toString().trim().toLowerCase().replaceAll(' ', '_');
+
     return BreedingRecord(
       id: map['id'],
-      animalName: map['animal_name'],
+      animalId: map['animal_id'] ?? fallbackAnimalId,
+      animalName: name,
       category: AnimalCategory.values.byName(map['category']),
       breedingDate: DateTime.parse(map['breeding_date']),
       expectedCalvingDate: DateTime.parse(map['expected_calving_date']),

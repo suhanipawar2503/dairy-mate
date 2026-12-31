@@ -6,11 +6,13 @@ import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/utils/date_utils.dart';
 
 class AnimalProfileScreen extends StatelessWidget {
+  final String animalId;
   final String animalName;
   final AnimalCategory category;
 
   const AnimalProfileScreen({
     super.key,
+    required this.animalId,
     required this.animalName,
     required this.category,
   });
@@ -24,9 +26,9 @@ class AnimalProfileScreen extends StatelessWidget {
       length: 2,
       child: Consumer<DairyProvider>(
         builder: (context, provider, child) {
-          // Filter records for this animal
+          // Filter records for this animal by ID
           final animalRecords = provider.breedingRecords
-              .where((r) => r.animalName == animalName)
+              .where((r) => r.animalId == animalId)
               .toList()
             ..sort((a, b) => b.breedingDate.compareTo(a.breedingDate));
 
@@ -34,6 +36,10 @@ class AnimalProfileScreen extends StatelessWidget {
           final activeRecord = animalRecords
               .where((r) => r.status == BreedingStatus.active)
               .firstOrNull;
+
+          // If the name was updated, we use the name from the records
+          final currentName = lastRecord?.animalName ?? animalName;
+          final currentCategory = lastRecord?.category ?? category;
 
           String statusText = "IDLE";
           Color statusColor = colorScheme.outline;
@@ -45,11 +51,11 @@ class AnimalProfileScreen extends StatelessWidget {
           return Scaffold(
             backgroundColor: colorScheme.surface,
             appBar: AppBar(
-              title: Text(animalName, style: const TextStyle(fontWeight: FontWeight.bold)),
+              title: Text(currentName, style: const TextStyle(fontWeight: FontWeight.bold)),
               centerTitle: true,
               actions: [
                 IconButton(
-                  onPressed: () => _showEditAnimalDialog(context, provider),
+                  onPressed: () => _showEditAnimalDialog(context, provider, currentName, currentCategory),
                   icon: const Icon(Icons.edit_rounded),
                   tooltip: 'Edit Name/Category',
                 ),
@@ -65,7 +71,7 @@ class AnimalProfileScreen extends StatelessWidget {
             ),
             body: TabBarView(
               children: [
-                _buildInfoTab(context, provider, animalRecords, lastRecord, activeRecord, statusText, statusColor),
+                _buildInfoTab(context, provider, animalRecords, lastRecord, activeRecord, statusText, statusColor, currentCategory),
                 _buildHistoryTab(context, animalRecords),
               ],
             ),
@@ -83,6 +89,7 @@ class AnimalProfileScreen extends StatelessWidget {
     BreedingRecord? active,
     String status,
     Color statusColor,
+    AnimalCategory category,
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -113,7 +120,7 @@ class AnimalProfileScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildHeroCard(context, status, statusColor),
+          _buildHeroCard(context, status, statusColor, category),
           const SizedBox(height: 24),
           _buildSectionLabel(context, 'Breed Details'),
           const SizedBox(height: 12),
@@ -173,7 +180,7 @@ class AnimalProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildHeroCard(BuildContext context, String status, Color statusColor) {
+  Widget _buildHeroCard(BuildContext context, String status, Color statusColor, AnimalCategory category) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -478,7 +485,7 @@ class AnimalProfileScreen extends StatelessWidget {
                   Expanded(
                     child: ElevatedButton(
                       onPressed: () async {
-                        await provider.deleteAnimal(animalName);
+                        await provider.deleteAnimal(animalId);
                         if (ctx.mounted) {
                           Navigator.pop(ctx); 
                           Navigator.pop(context); 
@@ -497,11 +504,11 @@ class AnimalProfileScreen extends StatelessWidget {
     );
   }
 
-  void _showEditAnimalDialog(BuildContext context, DairyProvider provider) {
+  void _showEditAnimalDialog(BuildContext context, DairyProvider provider, String currentName, AnimalCategory currentCategory) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final nameController = TextEditingController(text: animalName);
-    AnimalCategory selectedCategory = category;
+    final nameController = TextEditingController(text: currentName);
+    AnimalCategory selectedCategory = currentCategory;
 
     showDialog(
       context: context,
@@ -567,11 +574,11 @@ class AnimalProfileScreen extends StatelessWidget {
                         onPressed: () async {
                           final newName = nameController.text.trim();
                           if (newName.isNotEmpty) {
-                            final categoryString = selectedCategory == AnimalCategory.cow ? 'cow' : 'buffalo';
-                            await provider.updateAnimal(animalName, newName, categoryString);
+                            final categoryString = selectedCategory.name;
+                            await provider.updateAnimal(animalId, newName, categoryString);
                             if (dialogContext.mounted) {
                               Navigator.pop(dialogContext);
-                              Navigator.pop(context); 
+                              // We don't necessarily need to pop the whole screen if we update by ID
                             }
                           }
                         },

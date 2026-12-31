@@ -5,6 +5,7 @@ import 'package:dairymate/providers/dairy_provider.dart';
 import 'package:dairymate/utils/date_utils.dart';
 import 'package:dairymate/widgets/add_edit_breeding_dialog.dart';
 import 'package:dairymate/screens/animal_profile_screen.dart';
+import 'package:intl/intl.dart';
 
 class BreedingScreen extends StatefulWidget {
   const BreedingScreen({super.key});
@@ -47,34 +48,46 @@ class _BreedingScreenState extends State<BreedingScreen> {
       ),
       body: Consumer<DairyProvider>(
         builder: (context, provider, child) {
-          // Find the nearest active record for Upcoming Section
-          final activeRecords = provider.breedingRecords
-              .where((r) => r.status == BreedingStatus.active)
-              .toList();
-          activeRecords.sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
-          final nextUpcoming = activeRecords.isNotEmpty ? activeRecords.first : null;
+          // 1. Group records by normalized name to MERGE duplicates in the list
+          final Map<String, List<BreedingRecord>> groupedByAnimal = {};
+          for (var record in provider.breedingRecords) {
+            // Grouping by name (normalized) is safest to catch existing duplicates
+            final nameKey = record.animalName.trim().toLowerCase();
+            groupedByAnimal.putIfAbsent(nameKey, () => []).add(record);
+          }
 
-          // Filtering Logic
-          final filteredRecords = provider.breedingRecords.where((rec) {
-            final matchesSearch = rec.animalName
-                .toLowerCase()
-                .contains(_searchQuery.toLowerCase());
+          // 2. Pick the representative record for each animal card
+          final List<BreedingRecord> animalSummaries = [];
+          groupedByAnimal.forEach((name, records) {
+            // Sort cycles: Newest first
+            records.sort((a, b) => b.breedingDate.compareTo(a.breedingDate));
             
-            final matchesCategory = _categoryFilter == 'All' || 
-                rec.category.name.toLowerCase() == _categoryFilter.toLowerCase();
-            
-            final matchesStatus = _statusFilter == 'All' || 
-                rec.status.name.toLowerCase() == _statusFilter.toLowerCase();
+            // Show the Active cycle if one exists, otherwise show the latest history
+            final activeRecord = records.where((r) => r.status == BreedingStatus.active).firstOrNull;
+            animalSummaries.add(activeRecord ?? records.first);
+          });
 
+          // 3. Filtering Logic on the summarized list
+          final filteredSummaries = animalSummaries.where((rec) {
+            final matchesSearch = rec.animalName.toLowerCase().contains(_searchQuery.toLowerCase());
+            final matchesCategory = _categoryFilter == 'All' || rec.category.name.toLowerCase() == _categoryFilter.toLowerCase();
+            final matchesStatus = _statusFilter == 'All' || rec.status.name.toLowerCase() == _statusFilter.toLowerCase();
             return matchesSearch && matchesCategory && matchesStatus;
           }).toList();
 
-          // Sort: Newest breeding date first
-          filteredRecords.sort((a, b) => b.breedingDate.compareTo(a.breedingDate));
+          // Sort: Active animals first, then by date
+          filteredSummaries.sort((a, b) {
+            if (a.status == BreedingStatus.active && b.status != BreedingStatus.active) return -1;
+            if (a.status != BreedingStatus.active && b.status == BreedingStatus.active) return 1;
+            return b.breedingDate.compareTo(a.breedingDate);
+          });
 
-          final isFiltering = _searchQuery.isNotEmpty || 
-                             _categoryFilter != 'All' || 
-                             _statusFilter != 'All';
+          final nextUpcoming = provider.breedingRecords
+              .where((r) => r.status == BreedingStatus.active)
+              .toList()
+            ..sort((a, b) => a.expectedCalvingDate.compareTo(b.expectedCalvingDate));
+
+          final isFiltering = _searchQuery.isNotEmpty || _categoryFilter != 'All' || _statusFilter != 'All';
 
           return RefreshIndicator(
             onRefresh: () => provider.refreshAll(),
@@ -82,10 +95,10 @@ class _BreedingScreenState extends State<BreedingScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
-                if (nextUpcoming != null && !isFiltering) ...[
+                if (nextUpcoming.isNotEmpty && !isFiltering) ...[
                   _buildSectionHeader(context, 'Upcoming Calving'),
                   const SizedBox(height: 12),
-                  _buildUpcomingHeroCard(context, nextUpcoming),
+                  _buildUpcomingHeroCard(context, nextUpcoming.first),
                   const SizedBox(height: 32),
                 ],
 
@@ -96,14 +109,14 @@ class _BreedingScreenState extends State<BreedingScreen> {
                 _buildFilterRow(),
                 
                 const SizedBox(height: 32),
-                _buildSectionHeader(context, 'Breeding Records (${filteredRecords.length})'),
+                _buildSectionHeader(context, 'Animals (${filteredSummaries.length})'),
                 const SizedBox(height: 12),
                 
-                if (filteredRecords.isEmpty)
+                if (filteredSummaries.isEmpty)
                   _buildEmptyState(context, isFiltering)
                 else
-                  ...filteredRecords.map((record) => _buildRecordCard(context, record)),
-                const SizedBox(height: 100), // Space for FAB
+                  ...filteredSummaries.map((record) => _buildRecordCard(context, record)),
+                const SizedBox(height: 100),
               ],
             ),
           );
@@ -137,10 +150,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
         prefixIcon: const Icon(Icons.search_rounded),
         filled: true,
         fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
         contentPadding: const EdgeInsets.symmetric(vertical: 0),
       ),
     );
@@ -197,26 +207,17 @@ class _BreedingScreenState extends State<BreedingScreen> {
       decoration: BoxDecoration(
         color: colorScheme.secondaryContainer.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.secondary.withValues(alpha: 0.1),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          )
-        ],
+        boxShadow: [BoxShadow(color: colorScheme.secondary.withValues(alpha: 0.1), blurRadius: 20, offset: const Offset(0, 10))],
       ),
       child: InkWell(
-        onTap: () => _navigateToProfile(context, record.animalName, record.category),
+        onTap: () => _navigateToProfile(context, record),
         child: Column(
           children: [
             Row(
               children: [
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colorScheme.surface.withValues(alpha: 0.5),
-                    shape: BoxShape.circle,
-                  ),
+                  decoration: BoxDecoration(color: colorScheme.surface.withValues(alpha: 0.5), shape: BoxShape.circle),
                   child: Text(isBuffalo ? '🐃' : '🐄', style: const TextStyle(fontSize: 32)),
                 ),
                 const SizedBox(width: 16),
@@ -224,47 +225,22 @@ class _BreedingScreenState extends State<BreedingScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        record.animalName,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w900,
-                          color: colorScheme.onSecondaryContainer,
-                        ),
-                      ),
-                      Text(
-                        'Expected Calving Date',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.onSecondaryContainer.withValues(alpha: 0.7),
-                          letterSpacing: 0.5,
-                        ),
-                      ),
+                      Text(record.animalName, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSecondaryContainer)),
+                      Text('Expected Calving Date', style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.onSecondaryContainer.withValues(alpha: 0.7), letterSpacing: 0.5)),
                     ],
                   ),
                 ),
               ],
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Divider(height: 1, color: Colors.white24),
-            ),
+            const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1, color: Colors.white24)),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(record.expectedCalvingDate)),
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: colorScheme.onSecondaryContainer,
-                      ),
-                    ),
-                    Text(
-                      'Due Date',
-                      style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onSecondaryContainer.withValues(alpha: 0.6)),
-                    ),
+                    Text(AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(record.expectedCalvingDate)), style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900, color: colorScheme.onSecondaryContainer)),
+                    Text('Due Date', style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onSecondaryContainer.withValues(alpha: 0.6))),
                   ],
                 ),
                 _buildDaysHeroBadge(daysLeft, colorScheme),
@@ -280,19 +256,8 @@ class _BreedingScreenState extends State<BreedingScreen> {
     final isOverdue = days < 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: isOverdue ? colorScheme.error : colorScheme.secondary,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        isOverdue ? 'PASSED' : '$days DAYS LEFT',
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w900,
-          fontSize: 12,
-          letterSpacing: 1,
-        ),
-      ),
+      decoration: BoxDecoration(color: isOverdue ? colorScheme.error : colorScheme.secondary, borderRadius: BorderRadius.circular(12)),
+      child: Text(isOverdue ? 'PASSED' : '$days DAYS LEFT', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1)),
     );
   }
 
@@ -304,14 +269,10 @@ class _BreedingScreenState extends State<BreedingScreen> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
-      ),
+      decoration: BoxDecoration(color: colorScheme.surfaceContainer, borderRadius: BorderRadius.circular(24), border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5))),
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
-        onTap: () => _navigateToProfile(context, rec.animalName, rec.category),
+        onTap: () => _navigateToProfile(context, rec),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -324,10 +285,7 @@ class _BreedingScreenState extends State<BreedingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          rec.animalName,
-                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
-                        ),
+                        Text(rec.animalName, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
                         const SizedBox(height: 6),
                         Row(
                           children: [
@@ -341,34 +299,18 @@ class _BreedingScreenState extends State<BreedingScreen> {
                   ),
                   Row(
                     children: [
-                      IconButton.filledTonal(
-                        onPressed: () => _showAddEditDialog(context, rec),
-                        icon: const Icon(Icons.edit_rounded, size: 18),
-                        style: IconButton.styleFrom(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
+                      IconButton.filledTonal(onPressed: () => _showAddEditDialog(context, rec), icon: const Icon(Icons.edit_rounded, size: 18), style: IconButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
                       const SizedBox(width: 8),
-                      IconButton.filledTonal(
-                        onPressed: () => _confirmDelete(context, rec),
-                        icon: const Icon(Icons.delete_rounded, size: 18),
-                        style: IconButton.styleFrom(
-                          foregroundColor: colorScheme.error,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
+                      IconButton.filledTonal(onPressed: () => _confirmDelete(context, rec), icon: const Icon(Icons.delete_rounded, size: 18), style: IconButton.styleFrom(foregroundColor: colorScheme.error, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
                     ],
                   ),
                 ],
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20),
-                child: Divider(height: 1),
-              ),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildCardMetric('BREEDING', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.breedingDate)), theme),
+                  _buildCardMetric(rec.status == BreedingStatus.active ? 'BREEDING DATE' : 'LATEST CYCLE', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.breedingDate)), theme),
                   _buildCardMetric('EXPECTED', AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.expectedCalvingDate)), theme),
                 ],
               ),
@@ -379,51 +321,43 @@ class _BreedingScreenState extends State<BreedingScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: (daysLeft < 0 ? colorScheme.error : colorScheme.secondary).withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        daysLeft < 0 ? 'OVERDUE' : '$daysLeft DAYS REMAINING',
-                        style: TextStyle(
-                          color: daysLeft < 0 ? colorScheme.error : colorScheme.secondary,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 10,
-                        ),
-                      ),
+                      decoration: BoxDecoration(color: (daysLeft < 0 ? colorScheme.error : colorScheme.secondary).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+                      child: Text(daysLeft < 0 ? 'OVERDUE' : '$daysLeft DAYS REMAINING', style: TextStyle(color: daysLeft < 0 ? colorScheme.error : colorScheme.secondary, fontWeight: FontWeight.w900, fontSize: 10)),
                     ),
-                    TextButton.icon(
-                      onPressed: () => _markAsCalved(context, rec),
-                      icon: const Icon(Icons.check_circle_rounded, size: 18),
-                      label: const Text('MARK CALVED'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.green,
-                        textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
+                    TextButton.icon(onPressed: () => _markAsCalved(context, rec), icon: const Icon(Icons.check_circle_rounded, size: 18), label: const Text('MARK CALVED'), style: TextButton.styleFrom(foregroundColor: Colors.green, textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11), visualDensity: VisualDensity.compact)),
                   ],
                 ),
-              ] else if (rec.actualCalvingDate != null) ...[
+              ] else ...[
                 const SizedBox(height: 16),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.green.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.green.withValues(alpha: 0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.verified_rounded, color: Colors.green, size: 16),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Calved on ${AppDateUtils.formatIsoToDisplay(AppDateUtils.formatDateToIso(rec.actualCalvingDate!))}',
-                        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                    ],
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (rec.actualCalvingDate != null)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.withValues(alpha: 0.2))),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.verified_rounded, color: Colors.green, size: 14),
+                          const SizedBox(width: 6),
+                          Text('Calved on ${DateFormat('dd MMM').format(rec.actualCalvingDate!)}', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 11)),
+                        ]),
+                      )
+                    else
+                      const SizedBox.shrink(),
+                    TextButton.icon(
+                      onPressed: () => _showAddEditDialog(context, BreedingRecord(
+                        id: '', 
+                        animalId: rec.animalId,
+                        animalName: rec.animalName,
+                        category: rec.category,
+                        breedingDate: DateTime.now(),
+                        expectedCalvingDate: DateTime.now(),
+                      )),
+                      icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                      label: const Text('NEW CYCLE'),
+                      style: TextButton.styleFrom(foregroundColor: colorScheme.primary, textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11), visualDensity: VisualDensity.compact),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -437,34 +371,16 @@ class _BreedingScreenState extends State<BreedingScreen> {
     final isCow = category == AnimalCategory.cow;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: (isCow ? Colors.brown : Colors.blueGrey).withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: (isCow ? Colors.brown : Colors.blueGrey).withValues(alpha: 0.3)),
-      ),
-      child: Text(
-        isCow ? 'COW' : 'BUFFALO',
-        style: TextStyle(
-          color: isCow ? Colors.brown.shade300 : Colors.blueGrey.shade300,
-          fontSize: 9,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
+      decoration: BoxDecoration(color: (isCow ? Colors.brown : Colors.blueGrey).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6), border: Border.all(color: (isCow ? Colors.brown : Colors.blueGrey).withValues(alpha: 0.3))),
+      child: Text(isCow ? 'COW' : 'BUFFALO', style: TextStyle(color: isCow ? Colors.brown.shade300 : Colors.blueGrey.shade300, fontSize: 9, fontWeight: FontWeight.w900)),
     );
   }
 
   Widget _buildStatusPill(BreedingStatus status, Color color) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Text(
-        status.name.toUpperCase(),
-        style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w900),
-      ),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6), border: Border.all(color: color.withValues(alpha: 0.3))),
+      child: Text(status.name.toUpperCase(), style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w900)),
     );
   }
 
@@ -481,117 +397,53 @@ class _BreedingScreenState extends State<BreedingScreen> {
 
   Widget _buildEmptyState(BuildContext context, bool isFiltering) {
     final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        children: [
-          const SizedBox(height: 80),
-          Icon(
-            isFiltering ? Icons.filter_list_off_rounded : Icons.pets_rounded,
-            size: 80,
-            color: theme.colorScheme.outline.withValues(alpha: 0.2),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            isFiltering ? 'No animals match your filters' : 'No breeding records yet',
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, color: theme.colorScheme.outline),
-          ),
-        ],
-      ),
-    );
+    return Center(child: Column(children: [
+      const SizedBox(height: 80),
+      Icon(isFiltering ? Icons.filter_list_off_rounded : Icons.pets_rounded, size: 80, color: theme.colorScheme.outline.withValues(alpha: 0.2)),
+      const SizedBox(height: 20),
+      Text(isFiltering ? 'No animals match your filters' : 'No breeding records yet', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold, color: theme.colorScheme.outline)),
+    ]));
   }
 
   Color _getStatusColor(BreedingStatus status, ThemeData theme) {
     switch (status) {
-      case BreedingStatus.active:
-        return theme.colorScheme.primary;
-      case BreedingStatus.calved:
-        return Colors.green;
-      case BreedingStatus.cancelled:
-        return theme.colorScheme.error;
+      case BreedingStatus.active: return theme.colorScheme.primary;
+      case BreedingStatus.calved: return Colors.green;
+      case BreedingStatus.cancelled: return theme.colorScheme.error;
     }
   }
 
   void _showAddEditDialog(BuildContext context, [BreedingRecord? record]) {
-    showDialog(
-      context: context,
-      builder: (context) => AddEditBreedingDialog(initialRecord: record),
-    );
+    showDialog(context: context, builder: (context) => AddEditBreedingDialog(initialRecord: record));
   }
 
-  void _navigateToProfile(BuildContext context, String name, AnimalCategory category) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => AnimalProfileScreen(
-          animalName: name,
-          category: category,
-        ),
-      ),
-    );
+  void _navigateToProfile(BuildContext context, BreedingRecord record) {
+    Navigator.push(context, MaterialPageRoute(builder: (context) => AnimalProfileScreen(
+      animalId: record.animalId,
+      animalName: record.animalName.trim(),
+      category: record.category,
+    )));
   }
 
   Future<void> _markAsCalved(BuildContext context, BreedingRecord record) async {
-    final pickedDate = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: record.breedingDate,
-      lastDate: DateTime.now().add(const Duration(days: 30)),
-      helpText: 'Actual Calving Date',
-    );
-
+    final pickedDate = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: record.breedingDate, lastDate: DateTime.now().add(const Duration(days: 30)), helpText: 'Actual Calving Date');
     if (pickedDate != null && context.mounted) {
       final provider = Provider.of<DairyProvider>(context, listen: false);
-      final updatedRecord = record.copyWith(
-        status: BreedingStatus.calved,
-        actualCalvingDate: pickedDate,
-        updatedAt: DateTime.now(),
-      );
+      final updatedRecord = record.copyWith(status: BreedingStatus.calved, actualCalvingDate: pickedDate, updatedAt: DateTime.now());
       await provider.updateBreedingRecord(updatedRecord);
-      
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${record.animalName} marked as calved'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.green.shade800,
-          ),
-        );
-      }
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${record.animalName} marked as calved'), behavior: SnackBarBehavior.floating, backgroundColor: Colors.green.shade800));
     }
   }
 
   Future<void> _confirmDelete(BuildContext context, BreedingRecord record) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Record?'),
-        content: Text('Are you sure you want to delete the breeding record for ${record.animalName}?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('CANCEL'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('DELETE'),
-          ),
-        ],
-      ),
-    );
-
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete Record?'), content: Text('Are you sure you want to delete the breeding record for ${record.animalName}?'), actions: [
+      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL')),
+      TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: Colors.red), child: const Text('DELETE')),
+    ]));
     if (confirmed == true && context.mounted) {
       final provider = Provider.of<DairyProvider>(context, listen: false);
       await provider.deleteBreedingRecord(record.id);
-      
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Record for ${record.animalName} deleted'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Record for ${record.animalName} deleted'), behavior: SnackBarBehavior.floating));
     }
   }
 }
